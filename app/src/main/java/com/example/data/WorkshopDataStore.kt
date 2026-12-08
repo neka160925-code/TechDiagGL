@@ -1,0 +1,283 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.DiagnosticReport
+import com.example.model.DiagnosticSection
+import com.example.model.GroundingSource
+import com.example.model.WorkshopCase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.techDiagDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "techdiag_gl_datastore"
+)
+
+class WorkshopDataStore(private val context: Context) {
+
+    private object Keys {
+        val HISTORY_JSON = stringPreferencesKey("diagnostic_history_json")
+        val WORKSHOP_CASES_JSON = stringPreferencesKey("workshop_solved_cases_json")
+        val CHECKLIST_PROGRESS_JSON = stringPreferencesKey("checklist_progress_json")
+    }
+
+    val historyFlow: Flow<List<DiagnosticReport>> = context.techDiagDataStore.data.map { prefs ->
+        decodeHistory(prefs[Keys.HISTORY_JSON].orEmpty())
+    }
+
+    val workshopCasesFlow: Flow<List<WorkshopCase>> = context.techDiagDataStore.data.map { prefs ->
+        decodeWorkshopCases(prefs[Keys.WORKSHOP_CASES_JSON].orEmpty())
+    }
+
+    val checklistProgressFlow: Flow<Map<String, Boolean>> = context.techDiagDataStore.data.map { prefs ->
+        decodeChecklistProgress(prefs[Keys.CHECKLIST_PROGRESS_JSON].orEmpty())
+    }
+
+    suspend fun saveDiagnosticReport(report: DiagnosticReport) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeHistory(prefs[Keys.HISTORY_JSON].orEmpty()).toMutableList()
+            current.removeAll { it.id == report.id }
+            current.add(0, report)
+            val trimmed = current.take(50)
+            prefs[Keys.HISTORY_JSON] = encodeHistory(trimmed)
+        }
+    }
+
+    suspend fun deleteDiagnosticReport(reportId: String) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeHistory(prefs[Keys.HISTORY_JSON].orEmpty())
+                .filterNot { it.id == reportId }
+            prefs[Keys.HISTORY_JSON] = encodeHistory(current)
+        }
+    }
+
+    suspend fun clearHistory() {
+        context.techDiagDataStore.edit { prefs ->
+            prefs[Keys.HISTORY_JSON] = "[]"
+        }
+    }
+
+    suspend fun saveWorkshopCase(workshopCase: WorkshopCase) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeWorkshopCases(prefs[Keys.WORKSHOP_CASES_JSON].orEmpty()).toMutableList()
+            current.removeAll { it.id == workshopCase.id }
+            current.add(0, workshopCase)
+            prefs[Keys.WORKSHOP_CASES_JSON] = encodeWorkshopCases(current.take(100))
+        }
+    }
+
+    suspend fun deleteWorkshopCase(caseId: String) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeWorkshopCases(prefs[Keys.WORKSHOP_CASES_JSON].orEmpty())
+                .filterNot { it.id == caseId }
+            prefs[Keys.WORKSHOP_CASES_JSON] = encodeWorkshopCases(current)
+        }
+    }
+
+    suspend fun toggleChecklistStep(stepId: String, checked: Boolean) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeChecklistProgress(prefs[Keys.CHECKLIST_PROGRESS_JSON].orEmpty())
+                .toMutableMap()
+            current[stepId] = checked
+            prefs[Keys.CHECKLIST_PROGRESS_JSON] = encodeChecklistProgress(current)
+        }
+    }
+
+    suspend fun resetChecklistSteps(stepIds: List<String>) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeChecklistProgress(prefs[Keys.CHECKLIST_PROGRESS_JSON].orEmpty())
+                .toMutableMap()
+            stepIds.forEach { current.remove(it) }
+            prefs[Keys.CHECKLIST_PROGRESS_JSON] = encodeChecklistProgress(current)
+        }
+    }
+
+    suspend fun findSimilarWorkshopCases(
+        brand: String,
+        model: String,
+        symptoms: String,
+        limit: Int = 5
+    ): List<WorkshopCase> {
+        val allCases = workshopCasesFlow.first()
+        if (allCases.isEmpty()) return emptyList()
+
+        val queryTokens = buildSet {
+            addAll(tokenize(brand))
+            addAll(tokenize(model))
+            addAll(tokenize(symptoms))
+        }
+
+        val scored = allCases.map { item ->
+            val itemTokens = buildSet {
+                addAll(tokenize(item.brand))
+                addAll(tokenize(item.model))
+                addAll(tokenize(item.motherboardRev))
+                addAll(tokenize(item.faultSummary))
+                addAll(tokenize(item.replacedComponent))
+            }
+            var score = queryTokens.intersect(itemTokens).size
+            if (brand.isNotBlank() && item.brand.equals(brand.trim(), ignoreCase = true)) {
+                score += 3
+            }
+            if (model.isNotBlank() && item.model.contains(model.trim(), ignoreCase = true)) {
+                score += 5
+            }
+            item to score
+        }
+
+        val matches = scored.filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(limit)
+
+        return if (matches.isNotEmpty()) matches else allCases.take(minOf(3, limit))
+    }
+
+    private fun tokenize(text: String): List<String> =
+        text.lowercase()
+            .split(Regex("[^a-z0-9áéíóúñ]+"))
+            .filter { it.length >= 3 }
+
+    private fun encodeHistory(items: List<DiagnosticReport>): String {
+        val array = JSONArray()
+        items.forEach { report ->
+            val obj = JSONObject().apply {
+                put("id", report.id)
+                put("timestamp", report.timestamp)
+                put("brand", report.brand)
+                put("model", report.model)
+                put("motherboardRev", report.motherboardRev)
+                put("symptoms", report.symptoms)
+                put("rawText", report.rawText)
+                put("usedWebSearch", report.usedWebSearch)
+                put("usedWorkshopCasesCount", report.usedWorkshopCasesCount)
+                put("modelUsed", report.modelUsed)
+                put("searchSuggestionsHtml", report.searchSuggestionsHtml ?: JSONObject.NULL)
+                put("sections", JSONArray().apply {
+                    report.sections.forEach { sec ->
+                        put(JSONObject().apply {
+                            put("index", sec.index)
+                            put("title", sec.title)
+                            put("content", sec.content)
+                        })
+                    }
+                })
+                put("sources", JSONArray().apply {
+                    report.sources.forEach { src ->
+                        put(JSONObject().apply {
+                            put("title", src.title)
+                            put("uri", src.uri)
+                        })
+                    }
+                })
+            }
+            array.put(obj)
+        }
+        return array.toString()
+    }
+
+    private fun decodeHistory(raw: String): List<DiagnosticReport> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { i ->
+                val obj = array.getJSONObject(i)
+                val secArray = obj.optJSONArray("sections") ?: JSONArray()
+                val sections = (0 until secArray.length()).map { s ->
+                    val sec = secArray.getJSONObject(s)
+                    DiagnosticSection(
+                        index = sec.optInt("index", s + 1),
+                        title = sec.optString("title"),
+                        content = sec.optString("content")
+                    )
+                }
+                val srcArray = obj.optJSONArray("sources") ?: JSONArray()
+                val sources = (0 until srcArray.length()).map { s ->
+                    val src = srcArray.getJSONObject(s)
+                    GroundingSource(
+                        title = src.optString("title"),
+                        uri = src.optString("uri")
+                    )
+                }
+                DiagnosticReport(
+                    id = obj.optString("id"),
+                    timestamp = obj.optLong("timestamp"),
+                    brand = obj.optString("brand"),
+                    model = obj.optString("model"),
+                    motherboardRev = obj.optString("motherboardRev"),
+                    symptoms = obj.optString("symptoms"),
+                    sections = sections,
+                    rawText = obj.optString("rawText"),
+                    sources = sources,
+                    searchSuggestionsHtml = obj.optString("searchSuggestionsHtml")
+                        .takeIf { it.isNotBlank() && it != "null" },
+                    usedWebSearch = obj.optBoolean("usedWebSearch", false),
+                    usedWorkshopCasesCount = obj.optInt("usedWorkshopCasesCount", 0),
+                    modelUsed = obj.optString("modelUsed")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeWorkshopCases(items: List<WorkshopCase>): String {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(JSONObject().apply {
+                put("id", item.id)
+                put("brand", item.brand)
+                put("model", item.model)
+                put("motherboardRev", item.motherboardRev)
+                put("faultSummary", item.faultSummary)
+                put("replacedComponent", item.replacedComponent)
+                put("measurementNotes", item.measurementNotes)
+                put("timestamp", item.timestamp)
+            })
+        }
+        return array.toString()
+    }
+
+    private fun decodeWorkshopCases(raw: String): List<WorkshopCase> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { i ->
+                val obj = array.getJSONObject(i)
+                WorkshopCase(
+                    id = obj.optString("id"),
+                    brand = obj.optString("brand"),
+                    model = obj.optString("model"),
+                    motherboardRev = obj.optString("motherboardRev"),
+                    faultSummary = obj.optString("faultSummary"),
+                    replacedComponent = obj.optString("replacedComponent"),
+                    measurementNotes = obj.optString("measurementNotes"),
+                    timestamp = obj.optLong("timestamp")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeChecklistProgress(map: Map<String, Boolean>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    private fun decodeChecklistProgress(raw: String): Map<String, Boolean> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<String, Boolean>()
+            obj.keys().forEach { key ->
+                result[key] = obj.optBoolean(key, false)
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+}

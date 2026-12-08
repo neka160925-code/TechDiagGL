@@ -1,0 +1,133 @@
+package com.example.model
+
+data class DiagnosticInput(
+    val brand: String = "",
+    val model: String = "",
+    val motherboardRev: String = "",
+    val symptoms: String = "",
+    val fanBehavior: String = "",
+    val ledBehavior: String = "",
+    val labPowerDrawMa: String = "",
+    val useWebSearch: Boolean = false
+)
+
+data class DiagnosticSection(
+    val index: Int,
+    val title: String,
+    val content: String
+)
+
+data class GroundingSource(
+    val title: String,
+    val uri: String
+)
+
+data class DiagnosticReport(
+    val id: String,
+    val timestamp: Long,
+    val brand: String,
+    val model: String,
+    val motherboardRev: String,
+    val symptoms: String,
+    val sections: List<DiagnosticSection>,
+    val rawText: String,
+    val sources: List<GroundingSource> = emptyList(),
+    val searchSuggestionsHtml: String? = null,
+    val usedWebSearch: Boolean = false,
+    val usedWorkshopCasesCount: Int = 0,
+    val modelUsed: String = ""
+)
+
+data class InterrogationMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class WorkshopCase(
+    val id: String,
+    val brand: String,
+    val model: String,
+    val motherboardRev: String,
+    val faultSummary: String,
+    val replacedComponent: String,
+    val measurementNotes: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+enum class EncyclopediaCategory(val label: String) {
+    BSOD("Códigos BSOD"),
+    BEEP_BIOS("Pitidos BIOS"),
+    LED_CODE("LEDs por Marca")
+}
+
+enum class SeverityLevel(val label: String) {
+    ALTA("Crítica"),
+    MEDIA("Media"),
+    BAJA("Leve")
+}
+
+data class EncyclopediaItem(
+    val id: String,
+    val category: EncyclopediaCategory,
+    val code: String,
+    val title: String,
+    val vendor: String,
+    val meaning: String,
+    val failingComponent: String,
+    val solutionSteps: List<String>,
+    val severity: SeverityLevel = SeverityLevel.MEDIA
+)
+
+data class VoltageRail(
+    val railName: String,
+    val nominalVoltage: String,
+    val toleranceRange: String,
+    val diodeOrResistance: String,
+    val originStage: String,
+    val symptomsIfMissing: String,
+    val group: String
+)
+
+data class MultimeterGuideItem(
+    val modeName: String,
+    val symbol: String,
+    val whenToUse: String,
+    val safetyRule: String,
+    val expectedValues: String,
+    val steps: List<String>
+)
+
+data class BiosKeyEntry(
+    val brand: String,
+    val biosKey: String,
+    val bootMenuKey: String,
+    val recoveryKey: String,
+    val diagnosticsKey: String,
+    val notes: String
+)
+
+data class WindowsCommandItem(
+    val id: String,
+    val command: String,
+    val category: String,
+    val summary: String,
+    val parameters: List<Pair<String, String>>,
+    val scenario: String
+)
+
+data class ChecklistStep(
+    val id: String,
+    val title: String,
+    val explanation: String,
+    val expectedResult: String
+)
+
+data class ChecklistGuide(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val estimatedTime: String,
+    val steps: List<ChecklistStep>
+)

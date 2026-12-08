@@ -1,0 +1,6 @@
+{
+  "name": "TechDiagGL",
+  "description": "Laboratorio de diagnóstico PC y laptops con IA multimodal, enciclopedia offline de BSOD, pitidos BIOS y LEDs, manual de taller y checklists técnicos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
