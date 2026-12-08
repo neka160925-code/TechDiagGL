@@ -1,7 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,20 +19,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +50,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -50,20 +66,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
 import com.example.model.DiagnosticReport
+import com.example.model.TechNote
 import com.example.model.WorkshopCase
+import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
+import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,16 +103,23 @@ import java.util.Locale
 fun HistoryAndWorkshopScreen(
     historyReports: List<DiagnosticReport>,
     workshopCases: List<WorkshopCase>,
+    techNotes: List<TechNote>,
     onOpenReport: (DiagnosticReport) -> Unit,
     onDeleteReport: (String) -> Unit,
     onClearHistory: () -> Unit,
     onSaveWorkshopCase: (String, String, String, String, String, String) -> Unit,
     onDeleteWorkshopCase: (String) -> Unit,
+    onSaveTechNote: (motherboardModel: String, title: String, noteText: String, photoUri: Uri?) -> Unit,
+    onDeleteTechNote: (String) -> Unit,
+    onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showAddCaseDialog by remember { mutableStateOf(false) }
+    var showAddNoteDialog by remember { mutableStateOf(false) }
+    var previewPhotoPath by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
 
     val filteredHistory = remember(historyReports, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -107,6 +145,16 @@ fun HistoryAndWorkshopScreen(
         }
     }
 
+    val filteredNotes = remember(techNotes, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) techNotes
+        else techNotes.filter {
+            it.motherboardModel.lowercase().contains(q) ||
+                it.title.lowercase().contains(q) ||
+                it.noteText.lowercase().contains(q)
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
@@ -116,29 +164,25 @@ fun HistoryAndWorkshopScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Historial y Memoria Taller",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Consulta diagnósticos sin internet y gestiona reparaciones reales guardadas para entrenar tus próximas consultas IA.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Bitácora, Historial y Memoria",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Consulta diagnósticos sin internet, casos reales resueltos y tus apuntes técnicos con foto por modelo de placa madre.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
             }
 
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -166,6 +210,19 @@ fun HistoryAndWorkshopScreen(
                             labelColor = TextSecondary
                         )
                     )
+                    FilterChip(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        label = { Text("Mis Apuntes (${techNotes.size})") },
+                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("tech_notes_subtab_chip"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AmberAccent,
+                            selectedLabelColor = SlateBg,
+                            containerColor = SlateCard,
+                            labelColor = TextSecondary
+                        )
+                    )
                 }
             }
 
@@ -173,7 +230,12 @@ fun HistoryAndWorkshopScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar por modelo, placa, falla o componente...") },
+                    placeholder = {
+                        Text(
+                            if (selectedTab == 2) "Buscar apunte por placa madre, título o nota..."
+                            else "Buscar por modelo, placa, falla o componente..."
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -189,70 +251,117 @@ fun HistoryAndWorkshopScreen(
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("history_workshop_search_input")
                 )
             }
 
-            if (selectedTab == 0) {
-                if (historyReports.isNotEmpty()) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(onClick = onClearHistory) {
-                                Text("Limpiar historial", color = CoralError)
+            when (selectedTab) {
+                0 -> {
+                    if (historyReports.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = onClearHistory) {
+                                    Text("Limpiar historial", color = CoralError)
+                                }
                             }
+                        }
+                    }
+
+                    items(filteredHistory, key = { it.id }) { report ->
+                        HistoryReportCard(
+                            report = report,
+                            onClick = { onOpenReport(report) },
+                            onDelete = { onDeleteReport(report.id) }
+                        )
+                    }
+
+                    if (filteredHistory.isEmpty()) {
+                        item {
+                            EmptyVaultCard(
+                                title = "Sin diagnósticos guardados",
+                                body = "Cada diagnóstico generado con IA se guarda automáticamente aquí para consultarlo después sin internet."
+                            )
                         }
                     }
                 }
 
-                items(filteredHistory, key = { it.id }) { report ->
-                    HistoryReportCard(
-                        report = report,
-                        onClick = { onOpenReport(report) },
-                        onDelete = { onDeleteReport(report.id) }
-                    )
-                }
-
-                if (filteredHistory.isEmpty()) {
+                1 -> {
                     item {
-                        EmptyVaultCard(
-                            title = "Sin diagnósticos guardados",
-                            body = "Cada diagnóstico generado con IA se guarda automáticamente aquí para consultarlo después sin internet."
+                        Button(
+                            onClick = { showAddCaseDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldAccent,
+                                contentColor = SlateBg
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Registrar Caso Real Resuelto", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    items(filteredCases, key = { it.id }) { item ->
+                        WorkshopCaseCard(
+                            item = item,
+                            onDelete = { onDeleteWorkshopCase(item.id) }
                         )
                     }
-                }
-            } else {
-                item {
-                    Button(
-                        onClick = { showAddCaseDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldAccent,
-                            contentColor = SlateBg
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Registrar Caso Real Resuelto", fontWeight = FontWeight.Bold)
+
+                    if (filteredCases.isEmpty()) {
+                        item {
+                            EmptyVaultCard(
+                                title = "Memoria del taller vacía",
+                                body = "Guarda soluciones exitosas desde cualquier diagnóstico o manualmente con el botón superior. La IA consultará estos casos antes de cada nuevo diagnóstico."
+                            )
+                        }
                     }
                 }
 
-                items(filteredCases, key = { it.id }) { item ->
-                    WorkshopCaseCard(
-                        item = item,
-                        onDelete = { onDeleteWorkshopCase(item.id) }
-                    )
-                }
-
-                if (filteredCases.isEmpty()) {
+                else -> {
                     item {
-                        EmptyVaultCard(
-                            title = "Memoria del taller vacía",
-                            body = "Guarda soluciones exitosas desde cualquier diagnóstico o manualmente con el botón superior. La IA consultará estos casos antes de cada nuevo diagnóstico."
+                        Button(
+                            onClick = { showAddNoteDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("add_tech_note_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AmberAccent,
+                                contentColor = SlateBg
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.AddAPhoto, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Nuevo Apunte Técnico con Foto", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    items(filteredNotes, key = { it.id }) { note ->
+                        TechNoteCard(
+                            note = note,
+                            onCopyModel = { model ->
+                                clipboard.setText(AnnotatedString(model))
+                                onShowToast("Placa copiada: $model")
+                            },
+                            onPreviewPhoto = { path -> previewPhotoPath = path },
+                            onDelete = { onDeleteTechNote(note.id) }
                         )
+                    }
+
+                    if (filteredNotes.isEmpty()) {
+                        item {
+                            EmptyVaultCard(
+                                title = if (searchQuery.isBlank()) "Sin apuntes técnicos aún" else "Sin coincidencias para \"$searchQuery\"",
+                                body = "Documenta tus hallazgos propios por modelo de placa madre (ej. LA-H321P, NM-C121), líneas dañadas, puentes hechos y foto de la zona reparada."
+                            )
+                        }
                     }
                 }
             }
@@ -267,6 +376,54 @@ fun HistoryAndWorkshopScreen(
                 showAddCaseDialog = false
             }
         )
+    }
+
+    if (showAddNoteDialog) {
+        TechNoteEditorDialog(
+            onDismiss = { showAddNoteDialog = false },
+            onSave = { boardModel, title, body, photoUri ->
+                onSaveTechNote(boardModel, title, body, photoUri)
+                showAddNoteDialog = false
+            },
+            onShowToast = onShowToast
+        )
+    }
+
+    previewPhotoPath?.let { path ->
+        Dialog(onDismissRequest = { previewPhotoPath = null }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SlateCard,
+                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Fotografía del Apunte",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CyanAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(onClick = { previewPhotoPath = null }) {
+                            Icon(Icons.Default.Close, contentDescription = "Cerrar vista previa", tint = TextPrimary)
+                        }
+                    }
+                    AsyncImage(
+                        model = File(path),
+                        contentDescription = "Foto ampliada de la zona reparada",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -309,17 +466,11 @@ private fun HistoryReportCard(
                         fontWeight = FontWeight.Bold
                     )
                     if (report.motherboardRev.isNotBlank()) {
-                        Surface(
-                            color = SlateBg,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = report.motherboardRev,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AmberAccent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        TechMonospaceBadge(
+                            text = report.motherboardRev,
+                            accentColor = AmberAccent,
+                            showCopyIcon = false
+                        )
                     }
                 }
                 Text(
@@ -383,8 +534,9 @@ private fun WorkshopCaseCard(
                     color = TextPrimary
                 )
                 Surface(
-                    color = EmeraldAccent.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(8.dp)
+                    color = LabCodeBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.45f))
                 ) {
                     Text(
                         text = "Solución real: ${item.replacedComponent}",
@@ -408,6 +560,104 @@ private fun WorkshopCaseCard(
             ) {
                 Icon(Icons.Default.Delete, contentDescription = "Eliminar caso del taller", tint = CoralError)
             }
+        }
+    }
+}
+
+@Composable
+private fun TechNoteCard(
+    note: TechNote,
+    onCopyModel: (String) -> Unit,
+    onPreviewPhoto: (String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val dateLabel = remember(note.timestamp) {
+        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(note.timestamp))
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = SlateCard)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TechMonospaceBadge(
+                    text = note.motherboardModel,
+                    accentColor = AmberAccent,
+                    onCopy = { onCopyModel(note.motherboardModel) }
+                )
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Eliminar apunte técnico", tint = CoralError)
+                }
+            }
+
+            Text(
+                text = note.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = CyanAccent,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = note.noteText,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary
+            )
+
+            val photoFile = remember(note.photoPath) {
+                note.photoPath?.let { File(it) }?.takeIf { it.exists() }
+            }
+            if (photoFile != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onPreviewPhoto(photoFile.absolutePath) }
+                ) {
+                    AsyncImage(
+                        model = photoFile,
+                        contentDescription = "Fotografía técnica de ${note.motherboardModel}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        color = SlateBg.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, LabCodeBorder),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomIn, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(14.dp))
+                            Text("Ampliar foto", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Guardado: $dateLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
         }
     }
 }
@@ -449,7 +699,10 @@ private fun ManualWorkshopCaseDialog(
         textContentColor = TextPrimary,
         title = { Text("Registrar Caso Resuelto") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Marca") }, singleLine = true)
                 OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Modelo") }, singleLine = true)
                 OutlinedTextField(value = rev, onValueChange = { rev = it }, label = { Text("Placa / Rev") }, singleLine = true)
@@ -473,4 +726,188 @@ private fun ManualWorkshopCaseDialog(
             }
         }
     )
+}
+
+@Composable
+private fun TechNoteEditorDialog(
+    onDismiss: () -> Unit,
+    onSave: (motherboardModel: String, title: String, noteText: String, photoUri: Uri?) -> Unit,
+    onShowToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var motherboardModel by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        if (success && pendingCameraUri != null) {
+            selectedPhotoUri = pendingCameraUri
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val uri = createNoteTempPhotoUri(context)
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
+        } else {
+            onShowToast("Permiso de cámara denegado. Puedes elegir una foto desde Galería.")
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedPhotoUri = uri
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard,
+        titleContentColor = AmberAccent,
+        textContentColor = TextPrimary,
+        title = { Text("Nuevo Apunte Técnico") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = motherboardModel,
+                    onValueChange = { motherboardModel = it },
+                    label = { Text("Modelo de Placa Madre *") },
+                    placeholder = { Text("Ej. NM-C121, LA-H321P, B450M") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("note_motherboard_input")
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Título breve (opcional)") },
+                    placeholder = { Text("Ej. Jumper pin 4 EC / Capacitor en corto") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Nota técnica / Mediciones *") },
+                    placeholder = { Text("Voltajes encontrados, impedancia en modo diodo, puente realizado...") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("note_body_input")
+                )
+
+                Text(
+                    text = "Foto de la zona reparada (opcional)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanAccent
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                val uri = createNoteTempPhotoUri(context)
+                                pendingCameraUri = uri
+                                takePictureLauncher.launch(uri)
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f))
+                    ) {
+                        Icon(Icons.Default.AddAPhoto, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Cámara", color = CyanAccent)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.6f))
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = EmeraldAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Galería", color = EmeraldAccent)
+                    }
+                }
+
+                if (selectedPhotoUri != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    ) {
+                        AsyncImage(
+                            model = selectedPhotoUri,
+                            contentDescription = "Vista previa de foto del apunte",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        IconButton(
+                            onClick = { selectedPhotoUri = null },
+                            modifier = Modifier.align(Alignment.TopEnd)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = SlateBg.copy(alpha = 0.85f)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Quitar fotografía",
+                                    tint = CoralError,
+                                    modifier = Modifier.padding(4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(motherboardModel, title, noteText, selectedPhotoUri) },
+                enabled = motherboardModel.isNotBlank() && noteText.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = AmberAccent, contentColor = SlateBg),
+                modifier = Modifier.testTag("save_tech_note_button")
+            ) {
+                Text("Guardar Apunte", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = TextSecondary)
+            }
+        }
+    )
+}
+
+private fun createNoteTempPhotoUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "photos").apply { mkdirs() }
+    val file = File(dir, "tech_note_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }

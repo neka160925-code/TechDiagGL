@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -35,12 +36,14 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -54,9 +57,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,12 +86,16 @@ import com.example.data.GitHubReleaseChecker
 import com.example.ui.screens.AcademyScreen
 import com.example.ui.screens.DiagnosticLabScreen
 import com.example.ui.screens.EncyclopediaScreen
+import com.example.ui.screens.PrecisionLabSplashScreen
+import com.example.ui.screens.SmdMagnifierDialog
 import com.example.ui.screens.WorkshopHubScreen
 import com.example.ui.screens.WorkshopManualScreen
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
+import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -89,6 +104,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.TechDiagViewModel
 import com.example.viewmodel.UpdateCheckUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class MainTab(
@@ -113,7 +129,25 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             TechDiagGLTheme {
-                TechDiagApp()
+                var showSplash by rememberSaveable { mutableStateOf(true) }
+
+                LaunchedEffect(Unit) {
+                    if (showSplash) {
+                        delay(1200L)
+                        showSplash = false
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    TechDiagApp()
+                    AnimatedVisibility(
+                        visible = showSplash,
+                        enter = fadeIn(animationSpec = tween(150)),
+                        exit = fadeOut(animationSpec = tween(260))
+                    ) {
+                        PrecisionLabSplashScreen()
+                    }
+                }
             }
         }
     }
@@ -138,6 +172,7 @@ fun TechDiagApp(
     val workshopFeedback by viewModel.workshopFeedback.collectAsStateWithLifecycle()
     val historyReports by viewModel.historyReports.collectAsStateWithLifecycle()
     val workshopCases by viewModel.workshopCases.collectAsStateWithLifecycle()
+    val techNotes by viewModel.techNotes.collectAsStateWithLifecycle()
     val checklistProgress by viewModel.checklistProgress.collectAsStateWithLifecycle()
     val trackedVersion by viewModel.trackedVersion.collectAsStateWithLifecycle()
     val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
@@ -146,6 +181,8 @@ fun TechDiagApp(
     val customLessonState by viewModel.customLessonState.collectAsStateWithLifecycle()
     val isScanningLabel by viewModel.isScanningLabel.collectAsStateWithLifecycle()
     val isExportingPdf by viewModel.isExportingPdf.collectAsStateWithLifecycle()
+
+    var showSmdMagnifier by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -188,12 +225,13 @@ fun TechDiagApp(
                             fontWeight = FontWeight.Bold
                         )
                         Surface(
-                            color = SlateCard,
+                            color = LabCodeBg,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, SlateBorder)
+                            border = BorderStroke(1.dp, LabCodeBorder)
                         ) {
                             Text(
                                 text = trackedVersion,
+                                fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CyanAccent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -202,53 +240,81 @@ fun TechDiagApp(
                     }
                 },
                 actions = {
-                    TextButton(
-                        onClick = viewModel::checkForUpdates,
-                        modifier = Modifier.testTag("check_updates_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(end = 4.dp)
                     ) {
-                        Icon(
-                            Icons.Default.SystemUpdate,
-                            contentDescription = "Buscar actualizaciones",
-                            tint = CyanAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Buscar actualizaciones",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = CyanAccent
-                        )
+                        OutlinedButton(
+                            onClick = { showSmdMagnifier = true },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = LabCodeBg,
+                                contentColor = EmeraldAccent
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("open_smd_magnifier_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomIn,
+                                contentDescription = "Abrir Lupa SMD con linterna",
+                                tint = EmeraldAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Lupa SMD",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldAccent,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        IconButton(
+                            onClick = viewModel::checkForUpdates,
+                            modifier = Modifier.testTag("check_updates_button")
+                        ) {
+                            Icon(
+                                Icons.Default.SystemUpdate,
+                                contentDescription = "Buscar actualizaciones",
+                                tint = CyanAccent
+                            )
+                        }
                     }
                 }
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = SlateCard,
-                contentColor = TextPrimary,
-                windowInsets = WindowInsets.navigationBars
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTabIndex == index,
-                        onClick = { selectedTabIndex = index },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+            Column {
+                HorizontalDivider(thickness = 1.dp, color = SlateBorder)
+                NavigationBar(
+                    containerColor = SlateCard,
+                    contentColor = TextPrimary,
+                    windowInsets = WindowInsets.navigationBars
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        NavigationBarItem(
+                            selected = selectedTabIndex == index,
+                            onClick = { selectedTabIndex = index },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag(tab.testTag),
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = SlateBg,
+                                selectedTextColor = CyanAccent,
+                                indicatorColor = CyanAccent,
+                                unselectedIconColor = TextSecondary,
+                                unselectedTextColor = TextSecondary
                             )
-                        },
-                        modifier = Modifier.testTag(tab.testTag),
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = SlateBg,
-                            selectedTextColor = CyanAccent,
-                            indicatorColor = CyanAccent,
-                            unselectedIconColor = TextSecondary,
-                            unselectedTextColor = TextSecondary
                         )
-                    )
+                    }
                 }
             }
         }
@@ -334,6 +400,7 @@ fun TechDiagApp(
                     checklistProgress = checklistProgress,
                     historyReports = historyReports,
                     workshopCases = workshopCases,
+                    techNotes = techNotes,
                     onToggleChecklistStep = viewModel::toggleChecklistStep,
                     onResetChecklist = viewModel::resetChecklist,
                     onOpenReport = { report ->
@@ -343,10 +410,20 @@ fun TechDiagApp(
                     onDeleteReport = viewModel::deleteHistoryReport,
                     onClearHistory = viewModel::clearAllHistory,
                     onSaveWorkshopCase = viewModel::saveWorkshopCase,
-                    onDeleteWorkshopCase = viewModel::deleteWorkshopCase
+                    onDeleteWorkshopCase = viewModel::deleteWorkshopCase,
+                    onSaveTechNote = viewModel::saveTechNote,
+                    onDeleteTechNote = viewModel::deleteTechNote,
+                    onShowToast = showToast
                 )
             }
         }
+    }
+
+    if (showSmdMagnifier) {
+        SmdMagnifierDialog(
+            onDismiss = { showSmdMagnifier = false },
+            onShowToast = showToast
+        )
     }
 
     if (updateUiState !is UpdateCheckUiState.Hidden) {

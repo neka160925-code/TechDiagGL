@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -55,13 +54,20 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OfflineBeepAndLedData
+import com.example.data.TechnicalGlossaryData
 import com.example.model.EncyclopediaCategory
 import com.example.model.EncyclopediaItem
+import com.example.model.GuidedSolutionStep
 import com.example.model.SeverityLevel
+import com.example.ui.components.GuidedStepCard
+import com.example.ui.components.TechMonospaceBadge
+import com.example.ui.components.TechnicalGlossaryAccordion
+import com.example.ui.components.formatTechnicalAnnotatedString
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -108,7 +114,7 @@ fun EncyclopediaScreen(
                         color = TextPrimary
                     )
                     Text(
-                        text = "30 códigos BSOD, pitidos BIOS (AMI/Award/Phoenix) y códigos LED de HP, Dell, Lenovo, Asus, Acer y Mac sin conexión.",
+                        text = "30 códigos BSOD, pitidos BIOS (AMI/Award/Phoenix) y LEDs por marca explicados paso a paso en lenguaje claro y con glosario integrado.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -179,14 +185,31 @@ fun EncyclopediaScreen(
                     item = item,
                     expanded = expandedIds[item.id] ?: false,
                     onToggle = { expandedIds[item.id] = !(expandedIds[item.id] ?: false) },
+                    onCopyCode = {
+                        clipboard.setText(AnnotatedString(item.code))
+                        onShowToast("Código copiado: ${item.code}")
+                    },
+                    onCopyCommand = { cmd ->
+                        clipboard.setText(AnnotatedString(cmd))
+                        onShowToast("Comando copiado: $cmd")
+                    },
                     onCopy = {
                         val summary = buildString {
                             appendLine("${item.code} - ${item.title} (${item.vendor})")
-                            appendLine("Significado: ${item.meaning}")
+                            appendLine("Qué significa: ${item.meaning}")
                             appendLine("Componente sospechoso: ${item.failingComponent}")
-                            appendLine("Solución:")
-                            item.solutionSteps.forEachIndexed { idx, step ->
-                                appendLine("${idx + 1}. $step")
+                            appendLine("Solución paso a paso:")
+                            val steps = item.guidedSteps.ifEmpty {
+                                item.solutionSteps.mapIndexed { idx, s ->
+                                    GuidedSolutionStep("Paso ${idx + 1}: $s", emptyList())
+                                }
+                            }
+                            steps.forEach { step ->
+                                appendLine("- ${step.title}")
+                                step.instructions.forEach { sub -> appendLine("  * $sub") }
+                                if (!step.command.isNullOrBlank()) {
+                                    appendLine("  Comando: ${step.command}")
+                                }
                             }
                         }
                         clipboard.setText(AnnotatedString(summary))
@@ -220,12 +243,40 @@ private fun EncyclopediaCard(
     item: EncyclopediaItem,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onCopyCode: () -> Unit,
+    onCopyCommand: (String) -> Unit,
     onCopy: () -> Unit
 ) {
     val severityColor = when (item.severity) {
         SeverityLevel.ALTA -> CoralError
         SeverityLevel.MEDIA -> AmberAccent
         SeverityLevel.BAJA -> EmeraldAccent
+    }
+
+    val stepsToShow = remember(item) {
+        item.guidedSteps.ifEmpty {
+            item.solutionSteps.mapIndexed { idx, s ->
+                GuidedSolutionStep(title = "Paso ${idx + 1}: $s", instructions = emptyList())
+            }
+        }
+    }
+
+    val glossaryEntries = remember(item) {
+        val allText = buildString {
+            appendLine(item.title)
+            appendLine(item.meaning)
+            appendLine(item.failingComponent)
+            stepsToShow.forEach { step ->
+                appendLine(step.title)
+                step.instructions.forEach { appendLine(it) }
+                step.command?.let { appendLine(it) }
+            }
+        }
+        TechnicalGlossaryData.extractFromText(
+            allText,
+            explicitEntries = item.glossaryTerms,
+            maxEntries = 10
+        )
     }
 
     Card(
@@ -247,20 +298,15 @@ private fun EncyclopediaCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
+                    TechMonospaceBadge(
+                        text = item.code,
+                        accentColor = CyanAccent,
+                        onCopy = onCopyCode
+                    )
                     Surface(
-                        color = CyanAccent.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = item.code,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CyanAccent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                    Surface(
-                        color = severityColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(8.dp)
+                        color = LabCodeBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, severityColor.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = item.severity.label,
@@ -307,42 +353,47 @@ private fun EncyclopediaCard(
             AnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier.padding(top = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HorizontalDivider(color = SlateBorder)
                     Text(
-                        text = "Qué significa:",
+                        text = "Qué ocurrió (en palabras sencillas):",
                         style = MaterialTheme.typography.labelLarge,
                         color = CyanAccent
                     )
                     Text(
-                        text = item.meaning,
+                        text = formatTechnicalAnnotatedString(item.meaning),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary
                     )
 
                     Text(
-                        text = "Componente que suele fallar:",
+                        text = "Qué componente suele estar fallando:",
                         style = MaterialTheme.typography.labelLarge,
                         color = AmberAccent
                     )
                     Text(
-                        text = item.failingComponent,
+                        text = formatTechnicalAnnotatedString(item.failingComponent),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary
                     )
 
                     Text(
-                        text = "Cómo solucionarlo:",
+                        text = "Cómo solucionarlo paso a paso:",
                         style = MaterialTheme.typography.labelLarge,
                         color = EmeraldAccent
                     )
-                    item.solutionSteps.forEachIndexed { idx, step ->
-                        Text(
-                            text = "${idx + 1}. $step",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
+                    stepsToShow.forEachIndexed { idx, step ->
+                        GuidedStepCard(
+                            stepNumber = idx + 1,
+                            step = step,
+                            accentColor = EmeraldAccent,
+                            onCopyCommand = onCopyCommand
                         )
+                    }
+
+                    if (glossaryEntries.isNotEmpty()) {
+                        TechnicalGlossaryAccordion(entries = glossaryEntries)
                     }
                 }
             }

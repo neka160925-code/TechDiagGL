@@ -22,7 +22,9 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OfflineWorkshopManualData
@@ -52,9 +55,15 @@ import com.example.model.BiosKeyEntry
 import com.example.model.MultimeterGuideItem
 import com.example.model.VoltageRail
 import com.example.model.WindowsCommandItem
+import com.example.ui.components.CircularStepBadge
+import com.example.ui.components.TechCommandBox
+import com.example.ui.components.TechMonospaceBadge
+import com.example.ui.components.formatTechnicalAnnotatedString
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
+import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -102,18 +111,30 @@ fun WorkshopManualScreen(
                 Tab(
                     selected = selectedSubTab == 1,
                     onClick = { selectedSubTab = 1 },
-                    text = { Text("Diagramas y Calc.") },
-                    icon = { Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    text = { Text("Multímetro y SMD") },
+                    icon = { Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 Tab(
                     selected = selectedSubTab == 2,
                     onClick = { selectedSubTab = 2 },
-                    text = { Text("Teclas BIOS") },
-                    icon = { Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    text = { Text("Thermal Pads y Temp.") },
+                    icon = { Icon(Icons.Default.Thermostat, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 Tab(
                     selected = selectedSubTab == 3,
                     onClick = { selectedSubTab = 3 },
+                    text = { Text("Diagramas y Calc.") },
+                    icon = { Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                Tab(
+                    selected = selectedSubTab == 4,
+                    onClick = { selectedSubTab = 4 },
+                    text = { Text("Teclas BIOS") },
+                    icon = { Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                Tab(
+                    selected = selectedSubTab == 5,
+                    onClick = { selectedSubTab = 5 },
                     text = { Text("Comandos") },
                     icon = { Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
@@ -122,10 +143,36 @@ fun WorkshopManualScreen(
 
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             when (selectedSubTab) {
-                0 -> VoltagesAndMultimeterList(modifier = Modifier.widthIn(max = 840.dp))
-                1 -> DiagramsAndCalculatorsSection(modifier = Modifier.widthIn(max = 840.dp))
-                2 -> BiosKeysList(modifier = Modifier.widthIn(max = 840.dp))
-                3 -> WindowsCommandsList(
+                0 -> VoltagesAndMultimeterList(
+                    modifier = Modifier.widthIn(max = 840.dp),
+                    onCopyValue = { value ->
+                        clipboard.setText(AnnotatedString(value))
+                        onShowToast("Valor copiado: $value")
+                    }
+                )
+                1 -> MultimeterAndSmdScreen(
+                    modifier = Modifier.widthIn(max = 840.dp),
+                    onCopyValue = { value ->
+                        clipboard.setText(AnnotatedString(value))
+                        onShowToast("Copiado: $value")
+                    }
+                )
+                2 -> ThermalPadsAndTempsScreen(
+                    modifier = Modifier.widthIn(max = 840.dp),
+                    onCopyValue = { value ->
+                        clipboard.setText(AnnotatedString(value))
+                        onShowToast("Copiado: $value")
+                    }
+                )
+                3 -> DiagramsAndCalculatorsSection(modifier = Modifier.widthIn(max = 840.dp))
+                4 -> BiosKeysList(
+                    modifier = Modifier.widthIn(max = 840.dp),
+                    onCopyKey = { value ->
+                        clipboard.setText(AnnotatedString(value))
+                        onShowToast("Tecla copiada: $value")
+                    }
+                )
+                5 -> WindowsCommandsList(
                     modifier = Modifier.widthIn(max = 840.dp),
                     onCopyCommand = { cmd ->
                         clipboard.setText(AnnotatedString(cmd))
@@ -138,7 +185,10 @@ fun WorkshopManualScreen(
 }
 
 @Composable
-private fun VoltagesAndMultimeterList(modifier: Modifier = Modifier) {
+private fun VoltagesAndMultimeterList(
+    onCopyValue: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -152,7 +202,7 @@ private fun VoltagesAndMultimeterList(modifier: Modifier = Modifier) {
             )
         }
         items(OfflineWorkshopManualData.voltageRails) { rail ->
-            VoltageRailCard(rail)
+            VoltageRailCard(rail = rail, onCopyValue = onCopyValue)
         }
         item {
             Spacer(Modifier.height(4.dp))
@@ -169,7 +219,7 @@ private fun VoltagesAndMultimeterList(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun VoltageRailCard(rail: VoltageRail) {
+private fun VoltageRailCard(rail: VoltageRail, onCopyValue: (String) -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -178,7 +228,7 @@ private fun VoltageRailCard(rail: VoltageRail) {
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -189,37 +239,34 @@ private fun VoltageRailCard(rail: VoltageRail) {
                     text = rail.railName,
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    color = CyanAccent.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = rail.nominalVoltage,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanAccent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                Spacer(Modifier.width(8.dp))
+                TechMonospaceBadge(
+                    text = rail.nominalVoltage,
+                    accentColor = CyanAccent,
+                    onCopy = { onCopyValue(rail.nominalVoltage) }
+                )
             }
             Text(
                 text = "${rail.group} · Tolerancia: ${rail.toleranceRange}",
-                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall,
                 color = AmberAccent
             )
             Text(
-                text = "Ubicación / Pines: ${rail.originStage}",
+                text = formatTechnicalAnnotatedString("Ubicación / Pines: ${rail.originStage}"),
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
-            Text(
+            TechMonospaceBadge(
                 text = "Diodo / Impedancia: ${rail.diodeOrResistance}",
-                style = MaterialTheme.typography.labelMedium,
-                color = EmeraldAccent
+                accentColor = EmeraldAccent,
+                onCopy = { onCopyValue(rail.diodeOrResistance) }
             )
             Text(
-                text = "Si falta: ${rail.symptomsIfMissing}",
+                text = formatTechnicalAnnotatedString("Si falta: ${rail.symptomsIfMissing}"),
                 style = MaterialTheme.typography.bodySmall,
                 color = TextPrimary
             )
@@ -237,23 +284,17 @@ private fun MultimeterGuideCard(guide: MultimeterGuideItem) {
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    color = EmeraldAccent.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = guide.symbol,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldAccent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                TechMonospaceBadge(
+                    text = guide.symbol,
+                    accentColor = EmeraldAccent,
+                    showCopyIcon = false
+                )
                 Text(
                     text = guide.modeName,
                     style = MaterialTheme.typography.titleSmall,
@@ -261,32 +302,46 @@ private fun MultimeterGuideCard(guide: MultimeterGuideItem) {
                     fontWeight = FontWeight.Bold
                 )
             }
-            Text(text = "Cuándo usar: ${guide.whenToUse}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+            Text(text = formatTechnicalAnnotatedString("Cuándo usar: ${guide.whenToUse}"), style = MaterialTheme.typography.bodySmall, color = TextPrimary)
             Text(text = "Regla de seguridad: ${guide.safetyRule}", style = MaterialTheme.typography.bodySmall, color = AmberAccent)
-            Text(text = "Valores normales: ${guide.expectedValues}", style = MaterialTheme.typography.bodySmall, color = CyanAccent)
+            Text(text = formatTechnicalAnnotatedString("Valores normales: ${guide.expectedValues}"), style = MaterialTheme.typography.bodySmall, color = CyanAccent)
             HorizontalDivider(color = SlateBorder)
             guide.steps.forEachIndexed { idx, step ->
-                Text(text = "${idx + 1}. $step", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    CircularStepBadge(number = idx + 1, accentColor = EmeraldAccent)
+                    Text(
+                        text = formatTechnicalAnnotatedString(step),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BiosKeysList(modifier: Modifier = Modifier) {
+private fun BiosKeysList(
+    onCopyKey: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(OfflineWorkshopManualData.biosKeys) { entry ->
-            BiosKeyCard(entry)
+            BiosKeyCard(entry = entry, onCopyKey = onCopyKey)
         }
     }
 }
 
 @Composable
-private fun BiosKeyCard(entry: BiosKeyEntry) {
+private fun BiosKeyCard(entry: BiosKeyEntry, onCopyKey: (String) -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -306,15 +361,15 @@ private fun BiosKeyCard(entry: BiosKeyEntry) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                KeyBadge(label = "BIOS", value = entry.biosKey, modifier = Modifier.weight(1f))
-                KeyBadge(label = "Boot Menu", value = entry.bootMenuKey, modifier = Modifier.weight(1f))
+                KeyBadge(label = "BIOS", value = entry.biosKey, onCopy = { onCopyKey(entry.biosKey) }, modifier = Modifier.weight(1f))
+                KeyBadge(label = "Boot Menu", value = entry.bootMenuKey, onCopy = { onCopyKey(entry.bootMenuKey) }, modifier = Modifier.weight(1f))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                KeyBadge(label = "Recovery", value = entry.recoveryKey, modifier = Modifier.weight(1f))
-                KeyBadge(label = "Diagnóstico", value = entry.diagnosticsKey, modifier = Modifier.weight(1f))
+                KeyBadge(label = "Recovery", value = entry.recoveryKey, onCopy = { onCopyKey(entry.recoveryKey) }, modifier = Modifier.weight(1f))
+                KeyBadge(label = "Diagnóstico", value = entry.diagnosticsKey, onCopy = { onCopyKey(entry.diagnosticsKey) }, modifier = Modifier.weight(1f))
             }
             Text(
                 text = entry.notes,
@@ -326,17 +381,34 @@ private fun BiosKeyCard(entry: BiosKeyEntry) {
 }
 
 @Composable
-private fun KeyBadge(label: String, value: String, modifier: Modifier = Modifier) {
+private fun KeyBadge(
+    label: String,
+    value: String,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
+        onClick = onCopy,
         modifier = modifier,
-        color = SlateBg,
+        color = LabCodeBg,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, SlateBorder)
+        border = BorderStroke(1.dp, LabCodeBorder)
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        Column(modifier = Modifier.padding(9.dp)) {
+            Text(
+                text = label,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
             Spacer(Modifier.height(2.dp))
-            Text(text = value, style = MaterialTheme.typography.labelMedium, color = EmeraldAccent)
+            Text(
+                text = value,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelMedium,
+                color = EmeraldAccent,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -369,51 +441,32 @@ private fun CommandCard(item: WindowsCommandItem, onCopy: () -> Unit) {
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = item.category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AmberAccent
-                )
-                IconButton(
-                    onClick = onCopy,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        contentDescription = "Copiar comando ${item.command}",
-                        tint = CyanAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+            Text(
+                text = item.category,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall,
+                color = AmberAccent
+            )
 
-            Surface(
-                color = SlateBg,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = item.command,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CyanAccent,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
+            TechCommandBox(
+                command = item.command,
+                onCopy = onCopy,
+                headerLabel = "CMD / WINRE",
+                accentColor = CyanAccent
+            )
 
             Text(text = item.summary, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
             HorizontalDivider(color = SlateBorder)
             item.parameters.forEach { (param, desc) ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    TechMonospaceBadge(
                         text = param,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldAccent,
+                        accentColor = EmeraldAccent,
+                        showCopyIcon = false,
                         modifier = Modifier.width(120.dp)
                     )
                     Text(

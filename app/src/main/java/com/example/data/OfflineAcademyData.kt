@@ -26,7 +26,9 @@ object OfflineAcademyData {
                 "Un corto circuito derrumba el voltaje y dispara el amperaje.",
                 "P = V × I explica por qué un capacitor de 19V en corto se calienta con solo 1V inyectado."
             ),
-            practiceTopicPrompt = "Módulo M1 (Voltaje, Corriente, Resistencia y Ley de Ohm): plantea un caso con fuente de laboratorio donde el voltaje cae y la corriente se limita, o un divisor de voltaje en entrada."
+            practiceTopicPrompt = "Módulo M1 (Voltaje, Corriente, Resistencia y Ley de Ohm): plantea un caso con fuente de laboratorio donde el voltaje cae y la corriente se limita, o un divisor de voltaje en entrada.",
+            technicalWarning = "Limita siempre la corriente en tu fuente de laboratorio (1.0A–1.5A) al alimentar placas desconocidas para evitar quemar pistas o capas internas del PCB.",
+            measurementPoint = "DC Jack / Resistencia Shunt CLR (PR101/PR301): 19.0V DC en standby; consumo normal en reposo 0.005A–0.025A (5–25 mA)."
         ),
         AcademyModule(
             id = "m2",
@@ -51,7 +53,9 @@ object OfflineAcademyData {
                 "En Modo Diodo en placa madre: punta ROJA a GND y punta NEGRA al componente.",
                 "Nunca diagnostiques un corto en VCore solo porque pita el multímetro en continuidad."
             ),
-            practiceTopicPrompt = "Módulo M2 (Uso profesional del multímetro): plantea mediciones en modo diodo, ohmios y continuidad en distintas bobinas (19V, 3.3V ALW, VCore) para evaluar si el alumno distingue corto real de baja impedancia."
+            practiceTopicPrompt = "Módulo M2 (Uso profesional del multímetro): plantea mediciones en modo diodo, ohmios y continuidad en distintas bobinas (19V, 3.3V ALW, VCore) para evaluar si el alumno distingue corto real de baja impedancia.",
+            technicalWarning = "Nunca midas Modo Diodo, Continuidad ni Ohmios con el cargador o la batería conectados: dañarás el multímetro y falsearás lecturas.",
+            measurementPoint = "Bobina +3.3V_ALW (PL301): > 0.200V en Modo Diodo (punta ROJA a GND). Bobina VCore: 2 Ω–25 Ω es baja impedancia normal, no corto."
         ),
         AcademyModule(
             id = "m3",
@@ -76,7 +80,9 @@ object OfflineAcademyData {
                 "Una bobina (PL) permite aislar un circuito: al levantarla o abrir el jumper PJ, sabes de qué lado está el corto.",
                 "Si Gate-Source de un MOSFET marca 0 Ω, el IC controlador PWM conectado a ese Gate también suele dañarse."
             ),
-            practiceTopicPrompt = "Módulo M3 (Medición de componentes SMD: PC, PL, PR, diodos y MOSFETs): plantea lecturas entre Drain, Source y Gate de un MOSFET o un capacitor PC en paralelo en placa."
+            practiceTopicPrompt = "Módulo M3 (Medición de componentes SMD: PC, PL, PR, diodos y MOSFETs): plantea lecturas entre Drain, Source y Gate de un MOSFET o un capacitor PC en paralelo en placa.",
+            technicalWarning = "Si un MOSFET tiene corto entre Gate (Pin 4) y Drain/Source, no coloques el repuesto sin revisar antes el IC PWM que maneja ese Gate o lo volverá a perforar.",
+            measurementPoint = "MOSFET PQ (8 pines): Drain (Pines 5–8) a Source (Pines 1–3) = ~0.450V–0.600V en diodo en un sentido y OL en el inverso; Gate (Pin 4) a GND > 0.400V."
         ),
         AcademyModule(
             id = "m4",
@@ -102,7 +108,9 @@ object OfflineAcademyData {
                 "Si hay corto en B+ y un MOSFET de alta de VCore se puso en corto, inyectar 19V en B+ puede llegar directo al CPU.",
                 "Siempre revisa primero el pin ACDET y REGN del IC de carga antes de cambiar MOSFETs."
             ),
-            practiceTopicPrompt = "Módulo M4 (Líneas de energía en laptops 19V VIN, 3.3V/5V ALW, EC, VCore y detección de cortos): plantea una falla en MOSFETs de entrada, CLR o corto en B+/ALW con lecturas de fuente."
+            practiceTopicPrompt = "Módulo M4 (Líneas de energía en laptops 19V VIN, 3.3V/5V ALW, EC, VCore y detección de cortos): plantea una falla en MOSFETs de entrada, CLR o corto en B+/ALW con lecturas de fuente.",
+            technicalWarning = "Prohibido inyectar 19V en rieles secundarios (3.3V, 1.8V, RAM o VCore): destruirás instantáneamente el PCH o el procesador integrado.",
+            measurementPoint = "IC de carga BQ247xx: Pin ACDET = 2.4V–2.8V, Pin REGN = 6.0V, salida 2do MOSFET / CLR = 19.0V VIN; bobinas ALW = +3.3V y +5.0V."
         ),
         AcademyModule(
             id = "m5",
@@ -127,7 +135,9 @@ object OfflineAcademyData {
                 "Si falta VCore, mide primero si llega la señal habilitadora VR_ON antes de culpar al CPU.",
                 "Una sola fuente secundaria sin su señal PGOOD detiene toda la secuencia hacia S0."
             ),
-            practiceTopicPrompt = "Módulo M5 (Lectura de esquemáticos y señales S5, S3, S0): plantea una placa estancada entre S5->S3 o S3->S0 con valores de RSMRST#, PM_SLP_S3#, VR_ON y bobinas."
+            practiceTopicPrompt = "Módulo M5 (Lectura de esquemáticos y señales S5, S3, S0): plantea una placa estancada entre S5->S3 o S3->S0 con valores de RSMRST#, PM_SLP_S3#, VR_ON y bobinas.",
+            technicalWarning = "Mide las señales lógicas (#) con punta fina sin resbalar entre pines contiguos del EC o QFN: un puente accidental con la punta roja puede apagar o dañar la línea.",
+            measurementPoint = "Secuencia EC/PCH: PWRBTN# cae 3.3V -> 0V al pulsar; RSMRST# = 3.3V; PM_SLP_S4# / PM_SLP_S3# = 3.3V (S0); VR_ON = 3.3V -> nace VCore (~0.8V–1.2V)."
         ),
         AcademyModule(
             id = "m6",
@@ -150,7 +160,9 @@ object OfflineAcademyData {
                 "La cinta Kapton resiste hasta ~300–400 °C temporalmente, pero combina con lámina metálica cerca de plásticos.",
                 "Tras soldar un USB-C, mide SIEMPRE en modo diodo las líneas CC1, CC2, D+, D- y VBUS antes de conectar corriente."
             ),
-            practiceTopicPrompt = "Módulo M6 (Soldadura y Rework SMD): plantea un problema al cambiar un puerto USB-C o HDMI (ej. corto en VBUS tras soldar, pad levantado en CC1 o conector plástico derretido) y cómo resolverlo."
+            practiceTopicPrompt = "Módulo M6 (Soldadura y Rework SMD): plantea un problema al cambiar un puerto USB-C o HDMI (ej. corto en VBUS tras soldar, pad levantado en CC1 o conector plástico derretido) y cómo resolverlo.",
+            technicalWarning = "Jamás hagas palanca ni jales un puerto USB-C o HDMI antes de que todo el estaño esté 100% líquido: arrancarás los pads de datos y pistas internas.",
+            measurementPoint = "Puerto USB-C post-soldadura (Modo Diodo, ROJA a GND): VBUS > 0.350V; CC1 y CC2 simétricos (~0.450V–0.650V); D+ y D- iguales entre sí (~0.450V–0.700V)."
         ),
         AcademyModule(
             id = "m7",
@@ -175,7 +187,9 @@ object OfflineAcademyData {
                 "Confirma en el datasheet si el sufijo indica 1.8V (FW/JW/U) o 3.3V (FV/JV/Q).",
                 "Apagado exacto a los 30 minutos o demora de 20s en video = región Intel ME sucia o incompatible."
             ),
-            practiceTopicPrompt = "Módulo M7 (Programación BIOS/EC con CH341A): plantea un caso con chip 25Q64FW (1.8V) o un equipo que tarda 25 segundos en dar video / se apaga a los 30 min tras flashear BIOS."
+            practiceTopicPrompt = "Módulo M7 (Programación BIOS/EC con CH341A): plantea un caso con chip 25Q64FW (1.8V) o un equipo que tarda 25 segundos en dar video / se apaga a los 30 min tras flashear BIOS.",
+            technicalWarning = "No conectes chips SPI de 1.8V (ej. 25Q64FW / 25Q128JW) directamente al CH341A de 3.3V sin adaptador reductor de 1.8V o quemarás la memoria flash.",
+            measurementPoint = "Pin 8 (VCC) del chip BIOS en placa: 3.3V o 1.8V según matrícula; Pin 1 (CS#) y Pin 6 (CLK) muestran actividad SPI breve al presionar Power."
         ),
         AcademyModule(
             id = "m8",
@@ -200,7 +214,9 @@ object OfflineAcademyData {
                 "Fotografía las áreas corroídas ANTES de cepillar para no perder la pista de la falla.",
                 "Mide en modo diodo todas las bobinas después de secar y antes de conectar la fuente de laboratorio."
             ),
-            practiceTopicPrompt = "Módulo M8 (Equipos mojados y sulfatación): plantea una laptop con derrame de líquido cerca del IC de carga o conector de teclado, con pad corroído y fuga de corriente en standby."
+            practiceTopicPrompt = "Módulo M8 (Equipos mojados y sulfatación): plantea una laptop con derrame de líquido cerca del IC de carga o conector de teclado, con pad corroído y fuga de corriente en standby.",
+            technicalWarning = "No conectes cargador ni batería a un equipo mojado antes de limpiar y secar al 100%: la electrólisis con 19V destruye pistas y vías en segundos.",
+            measurementPoint = "Capacitores SMD alrededor de zonas sulfatadas: verifica ambos extremos a GND en Modo Diodo y consumo en standby <= 0.025A tras secado."
         ),
         AcademyModule(
             id = "m9",
@@ -227,7 +243,9 @@ object OfflineAcademyData {
                 "Imagen tenue con linterna = falla de Backlight (fusible 19V, BL_ON, PWM o tiras LED del panel).",
                 "Un sensor Hall de tapa cerrada en corto deja BL_ON en 0V aunque haya video."
             ),
-            practiceTopicPrompt = "Módulo M9 (Diagnóstico de pantalla y circuito Backlight): plantea una laptop que da imagen por HDMI y se ve tenue con linterna en la pantalla, entregando voltajes medidos en el conector eDP (BL_PWR, LCD_VDD, BL_ON, PWM)."
+            practiceTopicPrompt = "Módulo M9 (Diagnóstico de pantalla y circuito Backlight): plantea una laptop que da imagen por HDMI y se ve tenue con linterna en la pantalla, entregando voltajes medidos en el conector eDP (BL_PWR, LCD_VDD, BL_ON, PWM).",
+            technicalWarning = "Desconecta SIEMPRE cargador y batería interna antes de manipular el cable flex eDP: un roce con 19V presentes quema el fusible de backlight o el SoC.",
+            measurementPoint = "Conector eDP (con pantalla conectada y encendida): BL_PWR = 19V (o VBAT ~12V), LCD_VDD = 3.3V, BL_ON = 3.3V, BKLT_PWM = ~2.0V–3.3V."
         ),
         AcademyModule(
             id = "m10",
@@ -255,7 +273,9 @@ object OfflineAcademyData {
                 "La partición EFI en GPT siempre es FAT32 (~100-260 MB) y se repara con bcdboot.",
                 "Verifica si BitLocker está activo antes de flashear BIOS o resetear TPM."
             ),
-            practiceTopicPrompt = "Módulo M10 (Recuperación de datos y arranque UEFI/GPT): plantea un equipo que no arranca Windows con disco GPT, posibles sectores C5 o partición EFI dañada y BitLocker activo."
+            practiceTopicPrompt = "Módulo M10 (Recuperación de datos y arranque UEFI/GPT): plantea un equipo que no arranca Windows con disco GPT, posibles sectores C5 o partición EFI dañada y BitLocker activo.",
+            technicalWarning = "No ejecutes chkdsk /f /r ni formateos en discos con sectores reasignados (05/C5/C6) o chasquidos mecánicos; tampoco actualices BIOS sin verificar clave BitLocker.",
+            measurementPoint = "Consola WinRE: list vol (partición EFI = FAT32 ~100–260 MB) + bcdboot C:\\Windows /s S: /f UEFI + manage-bde -protectors -get C:."
         )
     )
 }

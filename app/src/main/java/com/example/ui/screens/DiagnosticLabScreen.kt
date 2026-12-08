@@ -108,15 +108,23 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.TechnicalGlossaryData
 import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.InterrogationMessage
+import com.example.ui.components.CircularStepBadge
+import com.example.ui.components.TechMonospaceBadge
+import com.example.ui.components.TechnicalGlossaryAccordion
+import com.example.ui.components.TechnicalRichContent
+import com.example.ui.components.formatTechnicalAnnotatedString
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
+import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -302,13 +310,15 @@ fun DiagnosticLabScreen(
                 }
 
                 is DiagnosticUiState.Streaming -> {
+                    val mainSections = uiState.update.sections.filter { it.index in 1..6 }
+                    val aiGlossarySection = uiState.update.sections.firstOrNull { it.index == 7 }?.content
                     item {
                         StreamingBanner(
                             modelUsed = uiState.update.modelUsed,
                             usedWebSearch = uiState.update.usedWebSearch
                         )
                     }
-                    items(uiState.update.sections, key = { it.index }) { section ->
+                    items(mainSections, key = { it.index }) { section ->
                         DiagnosticSectionCard(
                             section = section,
                             expanded = expandedSections[section.index] ?: true,
@@ -318,21 +328,36 @@ fun DiagnosticLabScreen(
                             onCopy = {
                                 clipboard.setText(AnnotatedString("${section.title}\n\n${section.content}"))
                                 onShowToast("Sección ${section.index} copiada al portapapeles")
+                            },
+                            onCopyValue = { value, toast ->
+                                clipboard.setText(AnnotatedString(value))
+                                onShowToast(toast)
                             }
                         )
+                    }
+                    val streamGlossary = TechnicalGlossaryData.parseAndMergeGlossary(
+                        aiSectionText = aiGlossarySection,
+                        fullDiagnosisText = uiState.update.rawText
+                    )
+                    if (streamGlossary.isNotEmpty()) {
+                        item {
+                            TechnicalGlossaryAccordion(entries = streamGlossary)
+                        }
                     }
                 }
 
                 is DiagnosticUiState.Success -> {
                     val report = uiState.report
+                    val mainSections = report.sections.filter { it.index in 1..6 }
+                    val aiGlossarySection = report.sections.firstOrNull { it.index == 7 }?.content
                     item {
                         ReportSummaryHeader(
                             report = report,
                             onExpandAll = {
-                                report.sections.forEach { expandedSections[it.index] = true }
+                                mainSections.forEach { expandedSections[it.index] = true }
                             },
                             onCollapseAll = {
-                                report.sections.forEach { expandedSections[it.index] = it.index == 1 }
+                                mainSections.forEach { expandedSections[it.index] = it.index == 1 }
                             },
                             onCopyAll = {
                                 clipboard.setText(AnnotatedString(report.rawText))
@@ -341,7 +366,7 @@ fun DiagnosticLabScreen(
                         )
                     }
 
-                    items(report.sections, key = { it.index }) { section ->
+                    items(mainSections, key = { it.index }) { section ->
                         DiagnosticSectionCard(
                             section = section,
                             expanded = expandedSections[section.index] ?: (section.index == 1),
@@ -352,8 +377,24 @@ fun DiagnosticLabScreen(
                             onCopy = {
                                 clipboard.setText(AnnotatedString("${section.title}\n\n${section.content}"))
                                 onShowToast("Sección ${section.index} copiada al portapapeles")
+                            },
+                            onCopyValue = { value, toast ->
+                                clipboard.setText(AnnotatedString(value))
+                                onShowToast(toast)
                             }
                         )
+                    }
+
+                    item(key = "diagnostic_glossary") {
+                        val glossaryEntries = remember(report.id, report.rawText) {
+                            TechnicalGlossaryData.parseAndMergeGlossary(
+                                aiSectionText = aiGlossarySection,
+                                fullDiagnosisText = report.rawText
+                            )
+                        }
+                        if (glossaryEntries.isNotEmpty()) {
+                            TechnicalGlossaryAccordion(entries = glossaryEntries)
+                        }
                     }
 
                     if (report.sources.isNotEmpty() || !report.searchSuggestionsHtml.isNullOrBlank()) {
@@ -433,7 +474,11 @@ fun DiagnosticLabScreen(
                             streamingText = interrogationStreamingText,
                             isBusy = isInterrogating,
                             errorMessage = interrogationError,
-                            onSendMessage = onSendInterrogation
+                            onSendMessage = onSendInterrogation,
+                            onCopyValue = { value, toast ->
+                                clipboard.setText(AnnotatedString(value))
+                                onShowToast(toast)
+                            }
                         )
                     }
                 }
@@ -488,30 +533,16 @@ private fun LabHeroHeader(workshopCasesCount: Int) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        color = CyanAccent.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "LABORATORIO IA",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanAccent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                    Surface(
-                        color = EmeraldAccent.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "MEMORIA TALLER: $workshopCasesCount CASOS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldAccent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    TechMonospaceBadge(
+                        text = "LABORATORIO IA",
+                        accentColor = CyanAccent,
+                        showCopyIcon = false
+                    )
+                    TechMonospaceBadge(
+                        text = "MEMORIA TALLER: $workshopCasesCount CASOS",
+                        accentColor = EmeraldAccent,
+                        showCopyIcon = false
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -1040,7 +1071,8 @@ private fun DiagnosticSectionCard(
     section: DiagnosticSection,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    onCopyValue: (String, String) -> Unit
 ) {
     val accentColor = when (section.index) {
         1 -> CyanAccent
@@ -1080,17 +1112,22 @@ private fun DiagnosticSectionCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    CircularStepBadge(
+                        number = section.index,
+                        accentColor = accentColor
+                    )
                     Surface(
-                        color = accentColor.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(10.dp)
+                        color = LabCodeBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, LabCodeBorder)
                     ) {
                         Icon(
                             icon,
                             contentDescription = null,
                             tint = accentColor,
                             modifier = Modifier
-                                .padding(8.dp)
-                                .size(20.dp)
+                                .padding(7.dp)
+                                .size(18.dp)
                         )
                     }
                     Text(
@@ -1128,13 +1165,23 @@ private fun DiagnosticSectionCard(
                 exit = shrinkVertically()
             ) {
                 Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
-                    HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
+                    HorizontalDivider(color = SlateBorder)
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = section.content.ifBlank { "Generando detalles técnicos..." },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary
-                    )
+                    if (section.content.isBlank()) {
+                        Text(
+                            text = "Generando detalles técnicos...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    } else {
+                        TechnicalRichContent(
+                            text = section.content,
+                            accentColor = accentColor,
+                            showProbabilityBars = (section.index == 1),
+                            showQuickCopyTokens = true,
+                            onCopyText = onCopyValue
+                        )
+                    }
                 }
             }
         }
@@ -1229,7 +1276,8 @@ private fun InterrogationChatCard(
     streamingText: String?,
     isBusy: Boolean,
     errorMessage: String?,
-    onSendMessage: (String) -> Unit
+    onSendMessage: (String) -> Unit,
+    onCopyValue: (String, String) -> Unit
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     val quickPrompts = listOf(
@@ -1277,7 +1325,7 @@ private fun InterrogationChatCard(
                         onClick = { if (!isBusy) onSendMessage(preset) },
                         label = { Text(preset, style = MaterialTheme.typography.bodySmall) },
                         colors = AssistChipDefaults.assistChipColors(
-                            containerColor = SlateBg,
+                            containerColor = LabCodeBg,
                             labelColor = TextPrimary
                         )
                     )
@@ -1287,11 +1335,11 @@ private fun InterrogationChatCard(
             messages.forEach { msg ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = if (msg.isUser) CyanAccent.copy(alpha = 0.14f) else SlateBg,
+                    color = if (msg.isUser) CyanAccent.copy(alpha = 0.12f) else LabCodeBg,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (msg.isUser) CyanAccent.copy(alpha = 0.4f) else SlateBorder
+                        if (msg.isUser) CyanAccent.copy(alpha = 0.4f) else LabCodeBorder
                     )
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -1301,11 +1349,21 @@ private fun InterrogationChatCard(
                             color = if (msg.isUser) CyanAccent else EmeraldAccent
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = msg.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
-                        )
+                        if (msg.isUser) {
+                            Text(
+                                text = formatTechnicalAnnotatedString(msg.text),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary
+                            )
+                        } else {
+                            TechnicalRichContent(
+                                text = msg.text,
+                                accentColor = EmeraldAccent,
+                                showProbabilityBars = false,
+                                showQuickCopyTokens = true,
+                                onCopyText = onCopyValue
+                            )
+                        }
                     }
                 }
             }
@@ -1313,7 +1371,7 @@ private fun InterrogationChatCard(
             if (streamingText != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = SlateBg,
+                    color = LabCodeBg,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.45f))
                 ) {
@@ -1325,7 +1383,7 @@ private fun InterrogationChatCard(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = streamingText.ifBlank { "Evaluando etapa..." },
+                            text = formatTechnicalAnnotatedString(streamingText.ifBlank { "Evaluando etapa..." }),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary
                         )

@@ -65,14 +65,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OfflineAcademyData
 import com.example.model.AcademyModule
+import com.example.ui.components.CourseCalloutBox
+import com.example.ui.components.TechMonospaceBadge
+import com.example.ui.components.TechnicalRichContent
+import com.example.ui.components.formatTechnicalAnnotatedString
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
+import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -146,11 +153,22 @@ fun AcademyScreen(
                             color = EmeraldAccent,
                             trackColor = SlateBg
                         )
-                        Text(
-                            text = "Progreso del curso: $completedCount de ${modules.size} módulos completados",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = EmeraldAccent
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Progreso del curso: $completedCount de ${modules.size} módulos",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldAccent
+                            )
+                            TechMonospaceBadge(
+                                text = "${(progressRatio * 100).toInt()}%",
+                                accentColor = EmeraldAccent,
+                                showCopyIcon = false
+                            )
+                        }
                     }
                 }
             }
@@ -163,6 +181,10 @@ fun AcademyScreen(
                     onCopy = { text ->
                         clipboard.setText(AnnotatedString(text))
                         onShowToast("Clase personalizada copiada")
+                    },
+                    onCopyToken = { value, toast ->
+                        clipboard.setText(AnnotatedString(value))
+                        onShowToast(toast)
                     },
                     onPracticeTopic = { topic ->
                         onStartPractice(
@@ -190,6 +212,10 @@ fun AcademyScreen(
                     isExpanded = isExpanded,
                     onToggleExpand = { expandedMap[module.id] = !isExpanded },
                     onToggleComplete = { onToggleModuleCompleted(module.id, !isCompleted) },
+                    onCopyValue = { value, toast ->
+                        clipboard.setText(AnnotatedString(value))
+                        onShowToast(toast)
+                    },
                     onStartPractice = { onStartPractice(module) }
                 )
             }
@@ -217,6 +243,7 @@ private fun CustomLessonGeneratorCard(
     onGenerate: (String) -> Unit,
     onClear: () -> Unit,
     onCopy: (String) -> Unit,
+    onCopyToken: (String, String) -> Unit,
     onPracticeTopic: (String) -> Unit
 ) {
     var topicDraft by rememberSaveable { mutableStateOf("") }
@@ -330,9 +357,9 @@ private fun CustomLessonGeneratorCard(
 
                 is CustomLessonUiState.Ready -> {
                     Surface(
-                        color = SlateBg,
+                        color = LabCodeBg,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f))
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f))
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -364,11 +391,13 @@ private fun CustomLessonGeneratorCard(
                                     }
                                 }
                             }
-                            HorizontalDivider(color = SlateBorder)
-                            Text(
+                            HorizontalDivider(color = LabCodeBorder)
+                            TechnicalRichContent(
                                 text = state.lessonText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
+                                accentColor = CyanAccent,
+                                showProbabilityBars = false,
+                                showQuickCopyTokens = true,
+                                onCopyText = onCopyToken
                             )
                             OutlinedButton(
                                 onClick = { onPracticeTopic(state.topic) },
@@ -403,6 +432,7 @@ private fun AcademyModuleCard(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onToggleComplete: () -> Unit,
+    onCopyValue: (String, String) -> Unit,
     onStartPractice: () -> Unit
 ) {
     Card(
@@ -446,20 +476,15 @@ private fun AcademyModuleCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = CyanAccent.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = module.code,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyanAccent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        TechMonospaceBadge(
+                            text = module.code,
+                            accentColor = if (isCompleted) EmeraldAccent else CyanAccent,
+                            showCopyIcon = false
+                        )
                         Text(
                             text = module.durationLabel,
                             style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
                             color = TextSecondary
                         )
                     }
@@ -497,18 +522,39 @@ private fun AcademyModuleCard(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CyanAccent
                             )
-                            Text(
+                            TechnicalRichContent(
                                 text = body,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
+                                accentColor = CyanAccent,
+                                showProbabilityBars = false,
+                                showQuickCopyTokens = false,
+                                onCopyText = onCopyValue
                             )
                         }
                     }
 
+                    if (module.measurementPoint.isNotBlank()) {
+                        CourseCalloutBox(
+                            title = "🔌 Punto de Medición",
+                            body = module.measurementPoint,
+                            isWarning = false,
+                            onCopy = {
+                                onCopyValue(module.measurementPoint, "Punto de medición copiado")
+                            }
+                        )
+                    }
+
+                    if (module.technicalWarning.isNotBlank()) {
+                        CourseCalloutBox(
+                            title = "⚠️ Precaución Técnica",
+                            body = module.technicalWarning,
+                            isWarning = true
+                        )
+                    }
+
                     Surface(
-                        color = SlateBg,
+                        color = LabCodeBg,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.4f))
+                        border = BorderStroke(1.dp, LabCodeBorder)
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -516,12 +562,13 @@ private fun AcademyModuleCard(
                         ) {
                             Text(
                                 text = "Reglas de oro en mesa:",
+                                fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = AmberAccent
+                                color = EmeraldAccent
                             )
                             module.keyRules.forEach { rule ->
                                 Text(
-                                    text = "• $rule",
+                                    text = formatTechnicalAnnotatedString("• $rule"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextPrimary
                                 )

@@ -10,7 +10,9 @@ import com.example.BuildConfig
 import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
+import com.example.model.TechNote
 import com.example.model.WorkshopCase
+import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -29,6 +31,7 @@ class WorkshopDataStore(private val context: Context) {
         val CHECKLIST_PROGRESS_JSON = stringPreferencesKey("checklist_progress_json")
         val TRACKED_VERSION_TAG = stringPreferencesKey("tracked_version_tag")
         val ACADEMY_MODULES_JSON = stringPreferencesKey("academy_completed_modules_json")
+        val TECH_NOTES_JSON = stringPreferencesKey("workshop_tech_notes_json")
     }
 
     val historyFlow: Flow<List<DiagnosticReport>> = context.techDiagDataStore.data.map { prefs ->
@@ -50,6 +53,10 @@ class WorkshopDataStore(private val context: Context) {
 
     val completedAcademyModulesFlow: Flow<Set<String>> = context.techDiagDataStore.data.map { prefs ->
         decodeStringSet(prefs[Keys.ACADEMY_MODULES_JSON].orEmpty())
+    }
+
+    val techNotesFlow: Flow<List<TechNote>> = context.techDiagDataStore.data.map { prefs ->
+        decodeTechNotes(prefs[Keys.TECH_NOTES_JSON].orEmpty())
     }
 
     suspend fun setTrackedVersion(tag: String) {
@@ -106,6 +113,27 @@ class WorkshopDataStore(private val context: Context) {
             val current = decodeWorkshopCases(prefs[Keys.WORKSHOP_CASES_JSON].orEmpty())
                 .filterNot { it.id == caseId }
             prefs[Keys.WORKSHOP_CASES_JSON] = encodeWorkshopCases(current)
+        }
+    }
+
+    suspend fun saveTechNote(note: TechNote) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeTechNotes(prefs[Keys.TECH_NOTES_JSON].orEmpty()).toMutableList()
+            current.removeAll { it.id == note.id }
+            current.add(0, note)
+            prefs[Keys.TECH_NOTES_JSON] = encodeTechNotes(current.take(150))
+        }
+    }
+
+    suspend fun deleteTechNote(noteId: String) {
+        var removedPhotoPath: String? = null
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeTechNotes(prefs[Keys.TECH_NOTES_JSON].orEmpty())
+            removedPhotoPath = current.firstOrNull { it.id == noteId }?.photoPath
+            prefs[Keys.TECH_NOTES_JSON] = encodeTechNotes(current.filterNot { it.id == noteId })
+        }
+        removedPhotoPath?.let { path ->
+            runCatching { File(path).delete() }
         }
     }
 
@@ -315,5 +343,38 @@ class WorkshopDataStore(private val context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
         }.getOrDefault(emptySet())
+    }
+
+    private fun encodeTechNotes(items: List<TechNote>): String {
+        val array = JSONArray()
+        items.forEach { note ->
+            array.put(JSONObject().apply {
+                put("id", note.id)
+                put("motherboardModel", note.motherboardModel)
+                put("title", note.title)
+                put("noteText", note.noteText)
+                put("photoPath", note.photoPath ?: JSONObject.NULL)
+                put("timestamp", note.timestamp)
+            })
+        }
+        return array.toString()
+    }
+
+    private fun decodeTechNotes(raw: String): List<TechNote> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { i ->
+                val obj = array.getJSONObject(i)
+                TechNote(
+                    id = obj.optString("id"),
+                    motherboardModel = obj.optString("motherboardModel"),
+                    title = obj.optString("title"),
+                    noteText = obj.optString("noteText"),
+                    photoPath = obj.optString("photoPath").takeIf { it.isNotBlank() && it != "null" },
+                    timestamp = obj.optLong("timestamp")
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 }

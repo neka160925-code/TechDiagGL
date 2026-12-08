@@ -43,8 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OfflineChecklistsData
 import com.example.model.ChecklistStep
+import com.example.ui.components.formatTechnicalAnnotatedString
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -225,17 +227,17 @@ private fun ChecklistStepCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = step.explanation,
+                    text = formatTechnicalAnnotatedString(step.explanation),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 Surface(
-                    color = SlateBg,
+                    color = LabCodeBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.35f))
                 ) {
                     Text(
-                        text = "Resultado esperado: ${step.expectedResult}",
+                        text = formatTechnicalAnnotatedString("Resultado esperado: ${step.expectedResult}"),
                         style = MaterialTheme.typography.labelSmall,
                         color = EmeraldAccent,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)

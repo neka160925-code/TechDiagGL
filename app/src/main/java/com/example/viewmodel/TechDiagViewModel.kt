@@ -17,8 +17,11 @@ import com.example.model.AppReleaseInfo
 import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticReport
 import com.example.model.InterrogationMessage
+import com.example.model.TechNote
 import com.example.model.WorkshopCase
 import com.example.util.PdfReportExporter
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -149,6 +152,12 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyMap()
+    )
+
+    val techNotes: StateFlow<List<TechNote>> = dataStore.techNotesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
     )
 
     fun updateBrand(value: String) {
@@ -345,6 +354,45 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             dataStore.deleteWorkshopCase(caseId)
         }
+    }
+
+    fun saveTechNote(
+        motherboardModel: String,
+        title: String,
+        noteText: String,
+        photoUri: Uri?
+    ) {
+        if (motherboardModel.isBlank() || noteText.isBlank()) return
+        viewModelScope.launch {
+            val savedPhotoPath = photoUri?.let { persistTechNotePhoto(it) }
+            val note = TechNote(
+                id = UUID.randomUUID().toString(),
+                motherboardModel = motherboardModel.trim(),
+                title = title.trim().ifBlank { "Apunte técnico en mesa" },
+                noteText = noteText.trim(),
+                photoPath = savedPhotoPath
+            )
+            dataStore.saveTechNote(note)
+            _workshopFeedback.value = "Apunte técnico guardado en Bitácora."
+        }
+    }
+
+    fun deleteTechNote(noteId: String) {
+        viewModelScope.launch {
+            dataStore.deleteTechNote(noteId)
+        }
+    }
+
+    private suspend fun persistTechNotePhoto(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = decodeScaledBitmap(uri) ?: return@withContext null
+            val notesDir = File(getApplication<Application>().filesDir, "tech_notes").apply { mkdirs() }
+            val targetFile = File(notesDir, "note_${UUID.randomUUID()}.jpg")
+            FileOutputStream(targetFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            targetFile.absolutePath
+        }.getOrNull()
     }
 
     fun openHistoryReport(report: DiagnosticReport) {

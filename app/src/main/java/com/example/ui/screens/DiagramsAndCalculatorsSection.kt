@@ -49,13 +49,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.CircularStepBadge
+import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.LabCodeBg
+import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -186,6 +191,7 @@ private fun AtxPinBox(pin: AtxPinInfo, highlightBridge: Boolean) {
     ) {
         Text(
             text = "${pin.number}",
+            fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary
         )
@@ -197,6 +203,7 @@ private fun AtxPinBox(pin: AtxPinInfo, highlightBridge: Boolean) {
         )
         Text(
             text = pin.label,
+            fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.labelSmall,
             color = TextPrimary,
             maxLines = 1
@@ -264,12 +271,13 @@ private fun FrontPanelDiagramCard() {
 private fun FPanelPinCell(label: String, color: Color, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        color = SlateCard,
+        color = LabCodeBg,
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.75f))
+        border = BorderStroke(1.dp, color.copy(alpha = 0.65f))
     ) {
         Text(
             text = label,
+            fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.labelSmall,
             color = color,
             textAlign = TextAlign.Center,
@@ -281,11 +289,11 @@ private fun FPanelPinCell(label: String, color: Color, modifier: Modifier = Modi
 @Composable
 private fun LaptopPowerSequenceDiagramCard() {
     val stages = listOf(
-        Triple("1. G3 / Entrada", "19V VIN / B+", "Cargador -> 2 MOSFETs entrada -> Resistencia CLR"),
-        Triple("2. S5 Standby", "+3.3V_ALW / +5V_ALW", "IC Buck primario alimenta EC (KBC) y Pin 8 BIOS"),
-        Triple("3. Disparo EC", "PWRBTN# -> RSMRST#", "Botón Power cae 3.3V->0V; EC despierta PCH/SoC"),
-        Triple("4. Estado S3", "PM_SLP_S4# -> RAM", "Enciende VDDQ (1.35V DDR3L / 1.2V DDR4 / 1.1V DDR5)"),
-        Triple("5. Estado S0", "PM_SLP_S3# -> VCore", "VR_ON habilita PWM CPU/GPU -> ALL_SYS_PWRGD -> POST")
+        Triple("G3 / Entrada", "19V VIN / B+", "Cargador -> 2 MOSFETs entrada -> Resistencia CLR"),
+        Triple("S5 Standby", "+3.3V_ALW / +5V_ALW", "IC Buck primario alimenta EC (KBC) y Pin 8 BIOS"),
+        Triple("Disparo EC", "PWRBTN# -> RSMRST#", "Botón Power cae 3.3V->0V; EC despierta PCH/SoC"),
+        Triple("Estado S3", "PM_SLP_S4# -> RAM", "Enciende VDDQ (1.35V DDR3L / 1.2V DDR4 / 1.1V DDR5)"),
+        Triple("Estado S0", "PM_SLP_S3# -> VCore", "VR_ON habilita PWM CPU/GPU -> ALL_SYS_PWRGD -> POST")
     )
 
     Card(
@@ -311,25 +319,40 @@ private fun LaptopPowerSequenceDiagramCard() {
             }
             stages.forEachIndexed { idx, (stage, signal, detail) ->
                 Surface(
-                    color = SlateBg,
+                    color = LabCodeBg,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, SlateBorder)
+                    border = BorderStroke(1.dp, LabCodeBorder)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(stage, style = MaterialTheme.typography.labelLarge, color = CyanAccent)
-                            Text(signal, style = MaterialTheme.typography.labelMedium, color = EmeraldAccent)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        CircularStepBadge(number = idx + 1, accentColor = CyanAccent)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(stage, style = MaterialTheme.typography.labelLarge, color = CyanAccent)
+                                TechMonospaceBadge(
+                                    text = signal,
+                                    accentColor = EmeraldAccent,
+                                    showCopyIcon = false
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                 }
                 if (idx < stages.lastIndex) {
                     Text(
                         text = "▼",
+                        fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall,
                         color = CyanAccent,
                         modifier = Modifier.align(Alignment.CenterHorizontally)

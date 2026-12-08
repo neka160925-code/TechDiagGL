@@ -1,8 +1,66 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_techdiag_foreground_1796762479964"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Pines superiores (4) dentro de zona segura 24..84 -->
+    <path
+        android:fillColor="#06B6D4"
+        android:pathData="M39,24h4v7h-4z M47.5,24h4v7h-4z M56.5,24h4v7h-4z M65,24h4v7h-4z" />
+
+    <!-- Pines inferiores (4) -->
+    <path
+        android:fillColor="#06B6D4"
+        android:pathData="M39,77h4v7h-4z M47.5,77h4v7h-4z M56.5,77h4v7h-4z M65,77h4v7h-4z" />
+
+    <!-- Pines izquierdos (4) -->
+    <path
+        android:fillColor="#06B6D4"
+        android:pathData="M24,39h7v4h-7z M24,47.5h7v4h-7z M24,56.5h7v4h-7z M24,65h7v4h-7z" />
+
+    <!-- Pines derechos (4) -->
+    <path
+        android:fillColor="#06B6D4"
+        android:pathData="M77,39h7v4h-7z M77,47.5h7v4h-7z M77,56.5h7v4h-7z M77,65h7v4h-7z" />
+
+    <!-- Encapsulado del microchip (#111827 con borde #06B6D4) -->
+    <path
+        android:fillColor="#111827"
+        android:strokeColor="#06B6D4"
+        android:strokeWidth="2.2"
+        android:pathData="M35,31 L73,31 Q77,31 77,35 L77,73 Q77,77 73,77 L35,77 Q31,77 31,73 L31,35 Q31,31 35,31 Z" />
+
+    <!-- Cavidad interna del silicio (#090D16) -->
+    <path
+        android:fillColor="#090D16"
+        android:strokeColor="#1F2937"
+        android:strokeWidth="1.2"
+        android:pathData="M38,36 L70,36 Q72,36 72,38 L72,70 Q72,72 70,72 L38,72 Q36,72 36,70 L36,38 Q36,36 38,36 Z" />
+
+    <!-- Referencia sutil de eje de osciloscopio -->
+    <path
+        android:strokeColor="#1E293B"
+        android:strokeWidth="1"
+        android:pathData="M37,54 L71,54 M54,37 L54,71" />
+
+    <!-- Marcador Pin 1 del integrado -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M40.5,39.5m-1.7,0a1.7,1.7 0,1 1,3.4 0a1.7,1.7 0,1 1,-3.4 0" />
+
+    <!-- Trazo de osciloscopio en Verde Osciloscopio (#10B981) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#10B981"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M37,55 L43,55 L46.5,60.5 L51.5,41.5 L56.5,65.5 L60.5,49.5 L63.5,55 L71,55" />
+
+    <!-- Nodo de pico / trigger en Cian Instrumentación -->
+    <path
+        android:fillColor="#06B6D4"
+        android:pathData="M51.5,41.5m-1.8,0a1.8,1.8 0,1 1,3.6 0a1.8,1.8 0,1 1,-3.6 0" />
+</vector>

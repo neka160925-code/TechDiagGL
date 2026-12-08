@@ -68,6 +68,18 @@ enum class SeverityLevel(val label: String) {
     BAJA("Leve")
 }
 
+data class GuidedSolutionStep(
+    val title: String,
+    val instructions: List<String>,
+    val command: String? = null,
+    val commandHint: String? = null
+)
+
+data class GlossaryEntry(
+    val term: String,
+    val plainExplanation: String
+)
+
 data class EncyclopediaItem(
     val id: String,
     val category: EncyclopediaCategory,
@@ -77,7 +89,9 @@ data class EncyclopediaItem(
     val meaning: String,
     val failingComponent: String,
     val solutionSteps: List<String>,
-    val severity: SeverityLevel = SeverityLevel.MEDIA
+    val severity: SeverityLevel = SeverityLevel.MEDIA,
+    val guidedSteps: List<GuidedSolutionStep> = emptyList(),
+    val glossaryTerms: List<GlossaryEntry> = emptyList()
 )
 
 data class VoltageRail(
@@ -150,7 +164,9 @@ data class AcademyModule(
     val durationLabel: String,
     val sections: List<Pair<String, String>>,
     val keyRules: List<String>,
-    val practiceTopicPrompt: String
+    val practiceTopicPrompt: String,
+    val technicalWarning: String = "",
+    val measurementPoint: String = ""
 )
 
 data class ScannedDeviceInfo(
@@ -159,4 +175,11 @@ data class ScannedDeviceInfo(
     val motherboardRev: String
 )
 
-
+data class TechNote(
+    val id: String,
+    val motherboardModel: String,
+    val title: String,
+    val noteText: String,
+    val photoPath: String? = null,
+    val timestamp: Long = System.currentTimeMillis()
+)
