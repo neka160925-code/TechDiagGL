@@ -8,6 +8,7 @@ import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.InterrogationMessage
 import com.example.model.ScannedDeviceInfo
+import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -116,6 +117,13 @@ REGLAS:
 2. En cada turno, analiza los datos que te entrega el técnico, explícale qué partes ya quedaron descartadas como sanas, y pídele 1 o 2 mediciones concretas explicando CÓMO tomarlas (ej. en qué símbolo poner el multímetro, dónde apoyar punta negra y roja, y qué número indica corto vs valor normal).
 3. Cuando ya tengas suficiente evidencia, señala la pieza o línea exacta dañada y cómo confirmar antes de reemplazarla.
         """.trimIndent()
+
+        private fun skillLevelDirective(skillLevel: TechSkillLevel): String = when (skillLevel) {
+            TechSkillLevel.APPRENTICE ->
+                "NIVEL DEL TÉCNICO: MODO APRENDIZ 🟢. Explica cada paso con lenguaje cotidiano, analogías claras (ej. presión de agua para voltaje, cortocircuito como atajo directo a tierra), alertas básicas de seguridad (desconectar batería/cargador, no inyectar 19V en líneas bajas) y un glosario amplio sin asumir conocimientos previos."
+            TechSkillLevel.EXPERT ->
+                "NIVEL DEL TÉCNICO: MODO EXPERTO ⚡. Omite analogías básicas y ve directo al grano: arquitectura de placa madre, rieles de energía (VIN, B+, 3.3V/5V ALW, VDDQ, VCore), señales de control (ACDET, RSMRST#, PM_SLP_S4#, SLP_S3#, VR_ON, PLT_RST#), caídas de tensión esperadas en modo diodo (0.xxx V), osciloscopio y puntos críticos de medición."
+        }
     }
 
     private fun buildModel(
@@ -303,9 +311,10 @@ REGLAS:
         input: DiagnosticInput,
         attachedBitmap: Bitmap?,
         similarCases: List<WorkshopCase>,
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
         onProgress: (DiagnosticStreamUpdate) -> Unit
     ): DiagnosticStreamUpdate {
-        val promptContent = buildDiagnosticPrompt(input, attachedBitmap, similarCases)
+        val promptContent = buildDiagnosticPrompt(input, attachedBitmap, similarCases, skillLevel)
 
         val candidates = if (input.useWebSearch) {
             listOf(
@@ -398,11 +407,12 @@ REGLAS:
         historyMessages: List<InterrogationMessage>,
         userQuestionOrMeasurement: String,
         useWebSearch: Boolean = false,
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
         onChunkText: (String) -> Unit
     ): String {
         val chatHistory = buildList<Content> {
             add(content("user") {
-                text("Contexto del diagnóstico inicial en mesa:\n$diagnosisContext")
+                text("${skillLevelDirective(skillLevel)}\n\nContexto del diagnóstico inicial en mesa:\n$diagnosisContext")
             })
             add(content("model") {
                 text("Entendido. Estoy listo para el Modo Interrogatorio Técnico. Indícame qué primera medición o síntoma verificaste.")
@@ -468,13 +478,16 @@ REGLAS:
     private fun buildDiagnosticPrompt(
         input: DiagnosticInput,
         bitmap: Bitmap?,
-        similarCases: List<WorkshopCase>
+        similarCases: List<WorkshopCase>,
+        skillLevel: TechSkillLevel
     ): Content = content {
         if (bitmap != null) {
             image(bitmap)
         }
 
         val sb = StringBuilder()
+        sb.appendLine(skillLevelDirective(skillLevel))
+        sb.appendLine()
         sb.appendLine("SOLICITUD DE DIAGNÓSTICO DE LABORATORIO:")
         sb.appendLine("- Marca: ${input.brand.ifBlank { "No especificada" }}")
         sb.appendLine("- Modelo exacto: ${input.model.ifBlank { "No especificado" }}")
@@ -539,9 +552,12 @@ REGLAS:
 
     suspend fun generateAcademyPracticeCase(
         module: AcademyModule,
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
         onChunkText: (String) -> Unit
     ): String {
         val prompt = """
+${skillLevelDirective(skillLevel)}
+
 Genera un CASO DE TALLER PRÁCTICO para entrenar al estudiante sobre el ${module.code}: ${module.title}.
 ${module.practiceTopicPrompt}
 
@@ -586,9 +602,12 @@ NO reveles todavía la solución final; espera la respuesta del estudiante.
         module: AcademyModule,
         casePrompt: String,
         studentAnswer: String,
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
         onChunkText: (String) -> Unit
     ): String {
         val prompt = """
+${skillLevelDirective(skillLevel)}
+
 Módulo evaluado: ${module.code} - ${module.title}
 Caso planteado al alumno:
 $casePrompt
@@ -634,9 +653,12 @@ Evalúa técnicamente su respuesta:
 
     suspend fun generateCustomAcademyLesson(
         topic: String,
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
         onChunkText: (String) -> Unit
     ): String {
         val prompt = """
+${skillLevelDirective(skillLevel)}
+
 Genera una CLASE PERSONALIZADA DE TALLER sobre el siguiente tema o componente solicitado por el técnico:
 "$topic"
 
@@ -674,6 +696,106 @@ Estructura la lección en español claro y didáctico con estos 4 apartados:
         )
         val (_, result) = executeModelPipeline(attempts, models)
         if (result.isBlank()) throw IllegalStateException("No se pudo generar la clase personalizada.")
+        return result
+    }
+
+    suspend fun analyzeBenchPowerConsumptionStream(
+        standbyText: String,
+        powerPressText: String,
+        voltageText: String,
+        notesText: String,
+        skillLevel: TechSkillLevel,
+        onChunkText: (String) -> Unit
+    ): String {
+        val prompt = """
+${skillLevelDirective(skillLevel)}
+
+Analiza este comportamiento real en FUENTE DE LABORATORIO:
+- Voltaje aplicado: $voltageText
+- Consumo en reposo (Standby): $standbyText
+- Consumo al presionar botón Power: $powerPressText
+- Síntomas / modelo / observaciones: ${notesText.ifBlank { "Sin observaciones adicionales" }}
+
+Responde en español con este formato concreto:
+1. 🔍 Etapa exacta de la secuencia donde se detuvo (G3, S5, S3 o S0) y por qué ese amperaje apunta ahí.
+2. 📏 Qué puntos exactos medir primero con el multímetro (especificando V DC o Modo Diodo ->|- y valores esperados).
+3. ⚠️ Precauciones antes de inyectar corriente o cambiar componentes.
+        """.trimIndent()
+
+        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val attempts = listOf(
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            },
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            }
+        )
+        val (_, result) = executeModelPipeline(attempts, models)
+        if (result.isBlank()) throw IllegalStateException("No se pudo analizar el consumo con IA.")
+        return result
+    }
+
+    suspend fun lookupIcComponentWithAiStream(
+        partNumberQuery: String,
+        skillLevel: TechSkillLevel,
+        onChunkText: (String) -> Unit
+    ): String {
+        val prompt = """
+${skillLevelDirective(skillLevel)}
+
+El técnico busca información de taller sobre este integrado, MOSFET o regulador SMD:
+Matrícula o código consultado: "$partNumberQuery"
+
+Entrega en español una ficha técnica práctica y honesta (si la matrícula es ambigua por código corto SMD, indícalo claramente):
+1. 🧩 Función probable en placa madre (ej. Charger, Buck 3.3V/5V, MOSFET Canal P/N, DrMOS, LDO, BIOS 1.8V/3.3V) y encapsulado habitual.
+2. 📌 Pines críticos para medir con multímetro (voltajes esperados y prueba en Modo Diodo).
+3. 🔁 Reemplazos compatibles comunes en placas de deshuese y advertencias de compatibilidad (ej. voltaje Gate, canal P vs N, 1.8V vs 3.3V).
+        """.trimIndent()
+
+        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val attempts = listOf(
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            },
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            }
+        )
+        val (_, result) = executeModelPipeline(attempts, models)
+        if (result.isBlank()) throw IllegalStateException("No se pudo consultar la matrícula con IA.")
         return result
     }
 

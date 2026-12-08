@@ -18,6 +18,7 @@ import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticReport
 import com.example.model.InterrogationMessage
 import com.example.model.TechNote
+import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
 import com.example.util.PdfReportExporter
 import java.io.File
@@ -79,6 +80,20 @@ sealed interface CustomLessonUiState {
     data class Error(val topic: String, val message: String) : CustomLessonUiState
 }
 
+sealed interface PowerSupplyAiUiState {
+    data object Idle : PowerSupplyAiUiState
+    data class Analyzing(val partialText: String) : PowerSupplyAiUiState
+    data class Ready(val text: String) : PowerSupplyAiUiState
+    data class Error(val message: String) : PowerSupplyAiUiState
+}
+
+sealed interface IcAiLookupUiState {
+    data object Idle : IcAiLookupUiState
+    data class Searching(val query: String, val partialText: String) : IcAiLookupUiState
+    data class Ready(val query: String, val text: String) : IcAiLookupUiState
+    data class Error(val query: String, val message: String) : IcAiLookupUiState
+}
+
 class TechDiagViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dataStore = WorkshopDataStore(application.applicationContext)
@@ -94,11 +109,23 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
     private val _customLessonState = MutableStateFlow<CustomLessonUiState>(CustomLessonUiState.Idle)
     val customLessonState: StateFlow<CustomLessonUiState> = _customLessonState.asStateFlow()
 
+    private val _powerSupplyAiState = MutableStateFlow<PowerSupplyAiUiState>(PowerSupplyAiUiState.Idle)
+    val powerSupplyAiState: StateFlow<PowerSupplyAiUiState> = _powerSupplyAiState.asStateFlow()
+
+    private val _icAiLookupState = MutableStateFlow<IcAiLookupUiState>(IcAiLookupUiState.Idle)
+    val icAiLookupState: StateFlow<IcAiLookupUiState> = _icAiLookupState.asStateFlow()
+
     private val _isScanningLabel = MutableStateFlow(false)
     val isScanningLabel: StateFlow<Boolean> = _isScanningLabel.asStateFlow()
 
     private val _isExportingPdf = MutableStateFlow(false)
     val isExportingPdf: StateFlow<Boolean> = _isExportingPdf.asStateFlow()
+
+    val skillLevel: StateFlow<TechSkillLevel> = dataStore.techSkillLevelFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = TechSkillLevel.APPRENTICE
+    )
 
     val trackedVersion: StateFlow<String> = dataStore.trackedVersionFlow.stateIn(
         scope = viewModelScope,
@@ -204,6 +231,13 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         _workshopFeedback.value = null
     }
 
+    fun setSkillLevel(level: TechSkillLevel) {
+        viewModelScope.launch {
+            dataStore.setSkillLevel(level)
+            _workshopFeedback.value = "Nivel activo: ${level.shortLabel}"
+        }
+    }
+
     fun runDiagnosis() {
         val currentInput = _input.value
         val imageUri = _attachedImageUri.value
@@ -232,6 +266,7 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     input = currentInput,
                     attachedBitmap = bitmap,
                     similarCases = similarCases,
+                    skillLevel = skillLevel.value,
                     onProgress = { streamUpdate ->
                         _aiUiState.value = DiagnosticUiState.Streaming(streamUpdate)
                     }
@@ -299,6 +334,7 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     historyMessages = currentHistory,
                     userQuestionOrMeasurement = trimmed,
                     useWebSearch = _input.value.useWebSearch,
+                    skillLevel = skillLevel.value,
                     onChunkText = { partial ->
                         _interrogationStreamingText.value = partial
                     }
@@ -536,7 +572,10 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module, "")
             try {
-                val caseText = aiRepository.generateAcademyPracticeCase(module) { partial ->
+                val caseText = aiRepository.generateAcademyPracticeCase(
+                    module = module,
+                    skillLevel = skillLevel.value
+                ) { partial ->
                     _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module, partial)
                 }
                 _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(module, caseText)
@@ -558,7 +597,12 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, caseText, trimmed, "")
             try {
-                val evalText = aiRepository.evaluateAcademyAnswer(module, caseText, trimmed) { partial ->
+                val evalText = aiRepository.evaluateAcademyAnswer(
+                    module = module,
+                    casePrompt = caseText,
+                    studentAnswer = trimmed,
+                    skillLevel = skillLevel.value
+                ) { partial ->
                     _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, caseText, trimmed, partial)
                 }
                 _academyPracticeState.value = AcademyPracticeUiState.Evaluated(module, caseText, trimmed, evalText)
@@ -587,7 +631,10 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _customLessonState.value = CustomLessonUiState.Generating(trimmed, "")
             try {
-                val lessonText = aiRepository.generateCustomAcademyLesson(trimmed) { partial ->
+                val lessonText = aiRepository.generateCustomAcademyLesson(
+                    topic = trimmed,
+                    skillLevel = skillLevel.value
+                ) { partial ->
                     _customLessonState.value = CustomLessonUiState.Generating(trimmed, partial)
                 }
                 _customLessonState.value = CustomLessonUiState.Ready(trimmed, lessonText)
@@ -605,6 +652,69 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
 
     fun clearCustomLesson() {
         _customLessonState.value = CustomLessonUiState.Idle
+    }
+
+    fun analyzeBenchPowerWithAi(
+        standbyText: String,
+        powerPressText: String,
+        voltageText: String,
+        notesText: String
+    ) {
+        viewModelScope.launch {
+            _powerSupplyAiState.value = PowerSupplyAiUiState.Analyzing("")
+            try {
+                val result = aiRepository.analyzeBenchPowerConsumptionStream(
+                    standbyText = standbyText,
+                    powerPressText = powerPressText,
+                    voltageText = voltageText,
+                    notesText = notesText,
+                    skillLevel = skillLevel.value
+                ) { partial ->
+                    _powerSupplyAiState.value = PowerSupplyAiUiState.Analyzing(partial)
+                }
+                _powerSupplyAiState.value = PowerSupplyAiUiState.Ready(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error analizando consumo con IA", e)
+                _powerSupplyAiState.value = PowerSupplyAiUiState.Error(
+                    e.localizedMessage ?: "No se pudo completar el análisis con IA."
+                )
+            }
+        }
+    }
+
+    fun clearPowerSupplyAi() {
+        _powerSupplyAiState.value = PowerSupplyAiUiState.Idle
+    }
+
+    fun lookupIcWithAi(partNumber: String) {
+        val trimmed = partNumber.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            _icAiLookupState.value = IcAiLookupUiState.Searching(trimmed, "")
+            try {
+                val result = aiRepository.lookupIcComponentWithAiStream(
+                    partNumberQuery = trimmed,
+                    skillLevel = skillLevel.value
+                ) { partial ->
+                    _icAiLookupState.value = IcAiLookupUiState.Searching(trimmed, partial)
+                }
+                _icAiLookupState.value = IcAiLookupUiState.Ready(trimmed, result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error consultando matrícula IC con IA", e)
+                _icAiLookupState.value = IcAiLookupUiState.Error(
+                    query = trimmed,
+                    message = e.localizedMessage ?: "No se pudo consultar la matrícula con IA."
+                )
+            }
+        }
+    }
+
+    fun clearIcAiLookup() {
+        _icAiLookupState.value = IcAiLookupUiState.Idle
     }
 
     private suspend fun decodeScaledBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {

@@ -11,6 +11,7 @@ import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.TechNote
+import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
 import java.io.File
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,7 @@ class WorkshopDataStore(private val context: Context) {
         val TRACKED_VERSION_TAG = stringPreferencesKey("tracked_version_tag")
         val ACADEMY_MODULES_JSON = stringPreferencesKey("academy_completed_modules_json")
         val TECH_NOTES_JSON = stringPreferencesKey("workshop_tech_notes_json")
+        val SKILL_LEVEL_KEY = stringPreferencesKey("tech_skill_level")
     }
 
     val historyFlow: Flow<List<DiagnosticReport>> = context.techDiagDataStore.data.map { prefs ->
@@ -57,6 +59,16 @@ class WorkshopDataStore(private val context: Context) {
 
     val techNotesFlow: Flow<List<TechNote>> = context.techDiagDataStore.data.map { prefs ->
         decodeTechNotes(prefs[Keys.TECH_NOTES_JSON].orEmpty())
+    }
+
+    val techSkillLevelFlow: Flow<TechSkillLevel> = context.techDiagDataStore.data.map { prefs ->
+        TechSkillLevel.fromKey(prefs[Keys.SKILL_LEVEL_KEY])
+    }
+
+    suspend fun setSkillLevel(level: TechSkillLevel) {
+        context.techDiagDataStore.edit { prefs ->
+            prefs[Keys.SKILL_LEVEL_KEY] = level.storageKey
+        }
     }
 
     suspend fun setTrackedVersion(tag: String) {

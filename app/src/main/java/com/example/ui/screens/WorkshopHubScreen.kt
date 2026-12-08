@@ -14,23 +14,22 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.DiagnosticReport
 import com.example.model.TechNote
+import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CyanAccent
@@ -38,13 +37,20 @@ import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.TextSecondary
+import com.example.viewmodel.IcAiLookupUiState
+import com.example.viewmodel.PowerSupplyAiUiState
 
 @Composable
 fun WorkshopHubScreen(
+    subMode: Int,
+    onSubModeChange: (Int) -> Unit,
+    skillLevel: TechSkillLevel,
     checklistProgress: Map<String, Boolean>,
     historyReports: List<DiagnosticReport>,
     workshopCases: List<WorkshopCase>,
     techNotes: List<TechNote>,
+    powerSupplyAiState: PowerSupplyAiUiState,
+    icAiLookupState: IcAiLookupUiState,
     onToggleChecklistStep: (String, Boolean) -> Unit,
     onResetChecklist: (List<String>) -> Unit,
     onOpenReport: (DiagnosticReport) -> Unit,
@@ -54,11 +60,13 @@ fun WorkshopHubScreen(
     onDeleteWorkshopCase: (String) -> Unit,
     onSaveTechNote: (motherboardModel: String, title: String, noteText: String, photoUri: Uri?) -> Unit,
     onDeleteTechNote: (String) -> Unit,
+    onAnalyzePowerWithAi: (String, String, String, String) -> Unit,
+    onClearPowerAi: () -> Unit,
+    onLookupIcWithAi: (String) -> Unit,
+    onClearIcAiLookup: () -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var subMode by rememberSaveable { mutableIntStateOf(0) }
-
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -73,7 +81,7 @@ fun WorkshopHubScreen(
         ) {
             FilterChip(
                 selected = subMode == 0,
-                onClick = { subMode = 0 },
+                onClick = { onSubModeChange(0) },
                 label = { Text("Checklists") },
                 leadingIcon = { Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 colors = FilterChipDefaults.filterChipColors(
@@ -85,7 +93,7 @@ fun WorkshopHubScreen(
             )
             FilterChip(
                 selected = subMode == 1,
-                onClick = { subMode = 1 },
+                onClick = { onSubModeChange(1) },
                 label = { Text("Árbol Guiado") },
                 leadingIcon = { Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("workshop_tree_chip"),
@@ -98,7 +106,33 @@ fun WorkshopHubScreen(
             )
             FilterChip(
                 selected = subMode == 2,
-                onClick = { subMode = 2 },
+                onClick = { onSubModeChange(2) },
+                label = { Text("Fuente Lab") },
+                leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("workshop_power_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = CyanAccent,
+                    selectedLabelColor = SlateBg,
+                    containerColor = SlateCard,
+                    labelColor = TextSecondary
+                )
+            )
+            FilterChip(
+                selected = subMode == 3,
+                onClick = { onSubModeChange(3) },
+                label = { Text("Buscador ICs") },
+                leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("workshop_ic_finder_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = AmberAccent,
+                    selectedLabelColor = SlateBg,
+                    containerColor = SlateCard,
+                    labelColor = TextSecondary
+                )
+            )
+            FilterChip(
+                selected = subMode == 4,
+                onClick = { onSubModeChange(4) },
                 label = { Text("Bitácora (${historyReports.size + workshopCases.size + techNotes.size})") },
                 leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 colors = FilterChipDefaults.filterChipColors(
@@ -118,6 +152,20 @@ fun WorkshopHubScreen(
                     onResetGuide = onResetChecklist
                 )
                 1 -> OfflineDiagnosticTreeScreen(
+                    onShowToast = onShowToast
+                )
+                2 -> PowerSupplyAnalyzerScreen(
+                    skillLevel = skillLevel,
+                    aiState = powerSupplyAiState,
+                    onAnalyzeWithAi = onAnalyzePowerWithAi,
+                    onClearAi = onClearPowerAi,
+                    onShowToast = onShowToast
+                )
+                3 -> IcFinderScreen(
+                    skillLevel = skillLevel,
+                    aiLookupState = icAiLookupState,
+                    onLookupWithAi = onLookupIcWithAi,
+                    onClearAiLookup = onClearIcAiLookup,
                     onShowToast = onShowToast
                 )
                 else -> HistoryAndWorkshopScreen(

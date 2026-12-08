@@ -183,3 +183,41 @@ data class TechNote(
     val photoPath: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+enum class TechSkillLevel(
+    val storageKey: String,
+    val shortLabel: String,
+    val badgeText: String,
+    val summaryHint: String
+) {
+    APPRENTICE(
+        storageKey = "aprendiz",
+        shortLabel = "Aprendiz 🟢",
+        badgeText = "MODO APRENDIZ 🟢",
+        summaryHint = "Lenguaje cotidiano, analogías claras, glosario y alertas básicas de seguridad."
+    ),
+    EXPERT(
+        storageKey = "experto",
+        shortLabel = "Experto ⚡",
+        badgeText = "MODO EXPERTO ⚡",
+        summaryHint = "Directo a rieles VIN/ALW/VCore, señales # (RSMRST#, SLP_S3#, PLT_RST#) y caídas en diodo."
+    );
+
+    companion object {
+        fun fromKey(key: String?): TechSkillLevel =
+            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: APPRENTICE
+    }
+}
+
+data class IcComponentEntry(
+    val id: String,
+    val partNumber: String,
+    val category: String,
+    val packageType: String,
+    val apprenticeSummary: String,
+    val expertSummary: String,
+    val criticalPins: List<Pair<String, String>>,
+    val compatibleReplacements: List<String>,
+    val replacementNotes: String
+)
+

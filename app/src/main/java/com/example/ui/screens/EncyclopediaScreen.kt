@@ -59,6 +59,7 @@ import com.example.model.EncyclopediaCategory
 import com.example.model.EncyclopediaItem
 import com.example.model.GuidedSolutionStep
 import com.example.model.SeverityLevel
+import com.example.model.TechSkillLevel
 import com.example.ui.components.GuidedStepCard
 import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.components.TechnicalGlossaryAccordion
@@ -76,6 +77,7 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun EncyclopediaScreen(
+    skillLevel: TechSkillLevel,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -108,13 +110,28 @@ fun EncyclopediaScreen(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Enciclopedia Offline",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = TextPrimary
+                        )
+                        TechMonospaceBadge(
+                            text = skillLevel.shortLabel,
+                            accentColor = if (skillLevel == TechSkillLevel.APPRENTICE) EmeraldAccent else AmberAccent,
+                            showCopyIcon = false
+                        )
+                    }
                     Text(
-                        text = "Enciclopedia Offline",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "30 códigos BSOD, pitidos BIOS (AMI/Award/Phoenix) y LEDs por marca explicados paso a paso en lenguaje claro y con glosario integrado.",
+                        text = if (skillLevel == TechSkillLevel.APPRENTICE) {
+                            "30 códigos BSOD, pitidos BIOS y LEDs explicados en lenguaje cotidiano, paso a paso y con glosario incluido."
+                        } else {
+                            "30 códigos BSOD, pitidos BIOS y LEDs orientados a hardware, subsistema afectado y diagnóstico directo."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -183,6 +200,7 @@ fun EncyclopediaScreen(
             items(filtered, key = { it.id }) { item ->
                 EncyclopediaCard(
                     item = item,
+                    skillLevel = skillLevel,
                     expanded = expandedIds[item.id] ?: false,
                     onToggle = { expandedIds[item.id] = !(expandedIds[item.id] ?: false) },
                     onCopyCode = {
@@ -241,6 +259,7 @@ fun EncyclopediaScreen(
 @Composable
 private fun EncyclopediaCard(
     item: EncyclopediaItem,
+    skillLevel: TechSkillLevel,
     expanded: Boolean,
     onToggle: () -> Unit,
     onCopyCode: () -> Unit,
@@ -356,30 +375,56 @@ private fun EncyclopediaCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HorizontalDivider(color = SlateBorder)
-                    Text(
-                        text = "Qué ocurrió (en palabras sencillas):",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = CyanAccent
-                    )
-                    Text(
-                        text = formatTechnicalAnnotatedString(item.meaning),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary
-                    )
+                    if (skillLevel == TechSkillLevel.EXPERT) {
+                        Text(
+                            text = "Subsistema / etapa crítica afectada:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AmberAccent
+                        )
+                        Text(
+                            text = formatTechnicalAnnotatedString(item.failingComponent),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Diagnóstico técnico:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanAccent
+                        )
+                        Text(
+                            text = formatTechnicalAnnotatedString(item.meaning),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                    } else {
+                        Text(
+                            text = "Qué ocurrió (en palabras sencillas):",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanAccent
+                        )
+                        Text(
+                            text = formatTechnicalAnnotatedString(item.meaning),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Qué componente suele estar fallando:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AmberAccent
+                        )
+                        Text(
+                            text = formatTechnicalAnnotatedString(item.failingComponent),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                    }
 
                     Text(
-                        text = "Qué componente suele estar fallando:",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = AmberAccent
-                    )
-                    Text(
-                        text = formatTechnicalAnnotatedString(item.failingComponent),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary
-                    )
-
-                    Text(
-                        text = "Cómo solucionarlo paso a paso:",
+                        text = if (skillLevel == TechSkillLevel.APPRENTICE) {
+                            "Cómo solucionarlo paso a paso (guía detallada):"
+                        } else {
+                            "Protocolo de resolución directa:"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = EmeraldAccent
                     )
@@ -393,7 +438,10 @@ private fun EncyclopediaCard(
                     }
 
                     if (glossaryEntries.isNotEmpty()) {
-                        TechnicalGlossaryAccordion(entries = glossaryEntries)
+                        TechnicalGlossaryAccordion(
+                            entries = glossaryEntries,
+                            initiallyExpanded = skillLevel == TechSkillLevel.APPRENTICE
+                        )
                     }
                 }
             }

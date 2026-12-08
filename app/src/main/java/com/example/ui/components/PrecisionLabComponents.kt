@@ -321,7 +321,7 @@ fun TechnicalGlossaryAccordion(
     initiallyExpanded: Boolean = false
 ) {
     if (entries.isEmpty()) return
-    var expanded by remember(entries) { mutableStateOf(initiallyExpanded) }
+    var expanded by remember(entries, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
 
     Surface(
         modifier = modifier

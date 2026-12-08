@@ -159,10 +159,12 @@ fun TechDiagApp(
     viewModel: TechDiagViewModel = viewModel()
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var workshopSubMode by rememberSaveable { mutableIntStateOf(0) }
     val tabs = MainTab.entries
     val context = LocalContext.current
 
     val input by viewModel.input.collectAsStateWithLifecycle()
+    val skillLevel by viewModel.skillLevel.collectAsStateWithLifecycle()
     val attachedImageUri by viewModel.attachedImageUri.collectAsStateWithLifecycle()
     val aiUiState by viewModel.aiUiState.collectAsStateWithLifecycle()
     val interrogationMessages by viewModel.interrogationMessages.collectAsStateWithLifecycle()
@@ -179,6 +181,8 @@ fun TechDiagApp(
     val completedAcademyModules by viewModel.completedAcademyModules.collectAsStateWithLifecycle()
     val academyPracticeState by viewModel.academyPracticeState.collectAsStateWithLifecycle()
     val customLessonState by viewModel.customLessonState.collectAsStateWithLifecycle()
+    val powerSupplyAiState by viewModel.powerSupplyAiState.collectAsStateWithLifecycle()
+    val icAiLookupState by viewModel.icAiLookupState.collectAsStateWithLifecycle()
     val isScanningLabel by viewModel.isScanningLabel.collectAsStateWithLifecycle()
     val isExportingPdf by viewModel.isExportingPdf.collectAsStateWithLifecycle()
 
@@ -327,6 +331,7 @@ fun TechDiagApp(
             when (tabs[selectedTabIndex]) {
                 MainTab.DIAGNOSTIC -> DiagnosticLabScreen(
                     input = input,
+                    skillLevel = skillLevel,
                     attachedImageUri = attachedImageUri,
                     uiState = aiUiState,
                     workshopCasesCount = workshopCases.size,
@@ -337,6 +342,15 @@ fun TechDiagApp(
                     workshopFeedback = workshopFeedback,
                     isScanningLabel = isScanningLabel,
                     isExportingPdf = isExportingPdf,
+                    onSkillLevelChange = viewModel::setSkillLevel,
+                    onOpenPowerAnalyzer = {
+                        workshopSubMode = 2
+                        selectedTabIndex = MainTab.WORKSHOP.ordinal
+                    },
+                    onOpenIcFinder = {
+                        workshopSubMode = 3
+                        selectedTabIndex = MainTab.WORKSHOP.ordinal
+                    },
                     onBrandChange = viewModel::updateBrand,
                     onModelChange = viewModel::updateModel,
                     onMotherboardChange = viewModel::updateMotherboardRev,
@@ -376,6 +390,7 @@ fun TechDiagApp(
                 )
 
                 MainTab.ENCYCLOPEDIA -> EncyclopediaScreen(
+                    skillLevel = skillLevel,
                     onShowToast = showToast
                 )
 
@@ -385,6 +400,7 @@ fun TechDiagApp(
 
                 MainTab.ACADEMY -> AcademyScreen(
                     completedModules = completedAcademyModules,
+                    skillLevel = skillLevel,
                     practiceState = academyPracticeState,
                     customLessonState = customLessonState,
                     onToggleModuleCompleted = viewModel::toggleAcademyModuleCompleted,
@@ -397,10 +413,15 @@ fun TechDiagApp(
                 )
 
                 MainTab.WORKSHOP -> WorkshopHubScreen(
+                    subMode = workshopSubMode,
+                    onSubModeChange = { workshopSubMode = it },
+                    skillLevel = skillLevel,
                     checklistProgress = checklistProgress,
                     historyReports = historyReports,
                     workshopCases = workshopCases,
                     techNotes = techNotes,
+                    powerSupplyAiState = powerSupplyAiState,
+                    icAiLookupState = icAiLookupState,
                     onToggleChecklistStep = viewModel::toggleChecklistStep,
                     onResetChecklist = viewModel::resetChecklist,
                     onOpenReport = { report ->
@@ -413,6 +434,10 @@ fun TechDiagApp(
                     onDeleteWorkshopCase = viewModel::deleteWorkshopCase,
                     onSaveTechNote = viewModel::saveTechNote,
                     onDeleteTechNote = viewModel::deleteTechNote,
+                    onAnalyzePowerWithAi = viewModel::analyzeBenchPowerWithAi,
+                    onClearPowerAi = viewModel::clearPowerSupplyAi,
+                    onLookupIcWithAi = viewModel::lookupIcWithAi,
+                    onClearIcAiLookup = viewModel::clearIcAiLookup,
                     onShowToast = showToast
                 )
             }

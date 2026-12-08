@@ -41,6 +41,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +73,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OfflineAcademyData
 import com.example.model.AcademyModule
+import com.example.model.TechSkillLevel
 import com.example.ui.components.CourseCalloutBox
+import com.example.ui.components.MultimeterBoardSimulatorCard
+import com.example.ui.components.PowerSequenceInteractiveDiagramCard
+import com.example.ui.components.SmdComponentProbeGuideCard
 import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.components.TechnicalRichContent
 import com.example.ui.components.formatTechnicalAnnotatedString
@@ -91,6 +98,7 @@ import com.example.viewmodel.CustomLessonUiState
 @Composable
 fun AcademyScreen(
     completedModules: Set<String>,
+    skillLevel: TechSkillLevel,
     practiceState: AcademyPracticeUiState,
     customLessonState: CustomLessonUiState,
     onToggleModuleCompleted: (String, Boolean) -> Unit,
@@ -103,7 +111,8 @@ fun AcademyScreen(
     modifier: Modifier = Modifier
 ) {
     val modules = OfflineAcademyData.modules
-    val expandedMap = remember { mutableStateMapOf("m1" to true) }
+    val expandedMap = remember { mutableStateMapOf("m0" to true) }
+    var selectedCanvasLab by rememberSaveable { mutableIntStateOf(0) }
     val completedCount = modules.count { completedModules.contains(it.id) }
     val progressRatio = completedCount.toFloat() / modules.size.coerceAtLeast(1).toFloat()
     val clipboard = LocalClipboardManager.current
@@ -132,19 +141,24 @@ fun AcademyScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(Icons.Default.School, contentDescription = null, tint = CyanAccent)
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "🎓 Curso Electrónica de Taller (10 Módulos)",
+                                    text = "🎓 Curso Electrónica de Taller (${modules.size} Módulos)",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Formación profesional desde Ley de Ohm hasta rework SMD, BIOS CH341A, backlight eDP y recuperación UEFI.",
+                                    text = "Desde M0 seguridad ESD y Ley de Ohm hasta simuladores Canvas, rework SMD, BIOS CH341A y UEFI.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
                             }
+                            TechMonospaceBadge(
+                                text = skillLevel.shortLabel,
+                                accentColor = if (skillLevel == TechSkillLevel.APPRENTICE) EmeraldAccent else AmberAccent,
+                                showCopyIcon = false
+                            )
                         }
 
                         LinearProgressIndicator(
@@ -169,6 +183,45 @@ fun AcademyScreen(
                                 showCopyIcon = false
                             )
                         }
+                    }
+                }
+            }
+
+            // Interactive Canvas Labs Section (100% offline)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to "Multímetro en Placa",
+                            1 to "Flujo de Encendido",
+                            2 to "Guía SMD (Canvas)"
+                        ).forEach { (idx, title) ->
+                            FilterChip(
+                                selected = selectedCanvasLab == idx,
+                                onClick = { selectedCanvasLab = idx },
+                                label = { Text(title, fontWeight = FontWeight.SemiBold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyanAccent,
+                                    selectedLabelColor = SlateBg,
+                                    containerColor = SlateCard,
+                                    labelColor = TextSecondary
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("academy_canvas_tab_$idx")
+                            )
+                        }
+                    }
+
+                    when (selectedCanvasLab) {
+                        0 -> MultimeterBoardSimulatorCard()
+                        1 -> PowerSequenceInteractiveDiagramCard(skillLevel = skillLevel)
+                        else -> SmdComponentProbeGuideCard(skillLevel = skillLevel)
                     }
                 }
             }
@@ -208,6 +261,7 @@ fun AcademyScreen(
                 val isExpanded = expandedMap[module.id] ?: false
                 AcademyModuleCard(
                     module = module,
+                    skillLevel = skillLevel,
                     isCompleted = isCompleted,
                     isExpanded = isExpanded,
                     onToggleExpand = { expandedMap[module.id] = !isExpanded },
@@ -428,6 +482,7 @@ private fun CustomLessonGeneratorCard(
 @Composable
 private fun AcademyModuleCard(
     module: AcademyModule,
+    skillLevel: TechSkillLevel,
     isCompleted: Boolean,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -515,6 +570,25 @@ private fun AcademyModuleCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HorizontalDivider(color = SlateBorder)
+
+                    // Adaptive highlight order: Apprentice emphasizes Safety Warning first; Expert highlights Measurement Point first
+                    if (skillLevel == TechSkillLevel.APPRENTICE && module.technicalWarning.isNotBlank()) {
+                        CourseCalloutBox(
+                            title = "⚠️ Precaución Técnica (Prioridad Aprendiz)",
+                            body = module.technicalWarning,
+                            isWarning = true
+                        )
+                    } else if (skillLevel == TechSkillLevel.EXPERT && module.measurementPoint.isNotBlank()) {
+                        CourseCalloutBox(
+                            title = "🔌 Punto Crítico de Medición (Modo Experto)",
+                            body = module.measurementPoint,
+                            isWarning = false,
+                            onCopy = {
+                                onCopyValue(module.measurementPoint, "Punto de medición copiado")
+                            }
+                        )
+                    }
+
                     module.sections.forEach { (heading, body) ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -532,7 +606,14 @@ private fun AcademyModuleCard(
                         }
                     }
 
-                    if (module.measurementPoint.isNotBlank()) {
+                    // Embedded interactive Canvas diagram directly inside matching lessons
+                    when (module.id) {
+                        "m2" -> MultimeterBoardSimulatorCard()
+                        "m3" -> SmdComponentProbeGuideCard(skillLevel = skillLevel)
+                        "m4", "m5" -> PowerSequenceInteractiveDiagramCard(skillLevel = skillLevel)
+                    }
+
+                    if (skillLevel == TechSkillLevel.APPRENTICE && module.measurementPoint.isNotBlank()) {
                         CourseCalloutBox(
                             title = "🔌 Punto de Medición",
                             body = module.measurementPoint,
@@ -541,9 +622,7 @@ private fun AcademyModuleCard(
                                 onCopyValue(module.measurementPoint, "Punto de medición copiado")
                             }
                         )
-                    }
-
-                    if (module.technicalWarning.isNotBlank()) {
+                    } else if (skillLevel == TechSkillLevel.EXPERT && module.technicalWarning.isNotBlank()) {
                         CourseCalloutBox(
                             title = "⚠️ Precaución Técnica",
                             body = module.technicalWarning,

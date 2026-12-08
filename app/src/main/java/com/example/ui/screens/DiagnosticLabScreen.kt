@@ -114,6 +114,7 @@ import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.InterrogationMessage
+import com.example.model.TechSkillLevel
 import com.example.ui.components.CircularStepBadge
 import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.components.TechnicalGlossaryAccordion
@@ -137,6 +138,7 @@ import java.io.File
 @Composable
 fun DiagnosticLabScreen(
     input: DiagnosticInput,
+    skillLevel: TechSkillLevel,
     attachedImageUri: Uri?,
     uiState: DiagnosticUiState,
     workshopCasesCount: Int,
@@ -147,6 +149,9 @@ fun DiagnosticLabScreen(
     workshopFeedback: String?,
     isScanningLabel: Boolean,
     isExportingPdf: Boolean,
+    onSkillLevelChange: (TechSkillLevel) -> Unit,
+    onOpenPowerAnalyzer: () -> Unit,
+    onOpenIcFinder: () -> Unit,
     onBrandChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
     onMotherboardChange: (String) -> Unit,
@@ -239,11 +244,20 @@ fun DiagnosticLabScreen(
             }
 
             item {
+                GlobalSkillLevelSelectorCard(
+                    skillLevel = skillLevel,
+                    onSkillLevelChange = onSkillLevelChange
+                )
+            }
+
+            item {
                 DiagnosticInputCard(
                     input = input,
                     attachedImageUri = attachedImageUri,
                     isLoading = uiState is DiagnosticUiState.Loading || uiState is DiagnosticUiState.Streaming,
                     isScanningLabel = isScanningLabel,
+                    onOpenPowerAnalyzer = onOpenPowerAnalyzer,
+                    onOpenIcFinder = onOpenIcFinder,
                     onBrandChange = onBrandChange,
                     onModelChange = onModelChange,
                     onMotherboardChange = onMotherboardChange,
@@ -393,7 +407,10 @@ fun DiagnosticLabScreen(
                             )
                         }
                         if (glossaryEntries.isNotEmpty()) {
-                            TechnicalGlossaryAccordion(entries = glossaryEntries)
+                            TechnicalGlossaryAccordion(
+                                entries = glossaryEntries,
+                                initiallyExpanded = skillLevel == TechSkillLevel.APPRENTICE
+                            )
                         }
                     }
 
@@ -562,11 +579,88 @@ private fun LabHeroHeader(workshopCasesCount: Int) {
 }
 
 @Composable
+private fun GlobalSkillLevelSelectorCard(
+    skillLevel: TechSkillLevel,
+    onSkillLevelChange: (TechSkillLevel) -> Unit
+) {
+    val activeAccent = if (skillLevel == TechSkillLevel.APPRENTICE) EmeraldAccent else AmberAccent
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = SlateCard)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Nivel Técnico Adaptativo",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                TechMonospaceBadge(
+                    text = skillLevel.badgeText,
+                    accentColor = activeAccent,
+                    showCopyIcon = false
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    TechSkillLevel.APPRENTICE to "skill_level_apprentice",
+                    TechSkillLevel.EXPERT to "skill_level_expert"
+                ).forEach { (level, tag) ->
+                    val selected = skillLevel == level
+                    val btnAccent = if (level == TechSkillLevel.APPRENTICE) EmeraldAccent else AmberAccent
+                    OutlinedButton(
+                        onClick = { onSkillLevelChange(level) },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) btnAccent else SlateBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) btnAccent.copy(alpha = 0.2f) else LabCodeBg,
+                            contentColor = if (selected) btnAccent else TextSecondary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag(tag)
+                    ) {
+                        Text(
+                            text = level.shortLabel,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = skillLevel.summaryHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
 private fun DiagnosticInputCard(
     input: DiagnosticInput,
     attachedImageUri: Uri?,
     isLoading: Boolean,
     isScanningLabel: Boolean,
+    onOpenPowerAnalyzer: () -> Unit,
+    onOpenIcFinder: () -> Unit,
     onBrandChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
     onMotherboardChange: (String) -> Unit,
@@ -676,6 +770,33 @@ private fun DiagnosticInputCard(
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Quick shortcuts to Bench Power Supply Analyzer & IC Replacement Finder
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AssistChip(
+                    onClick = onOpenPowerAnalyzer,
+                    label = { Text("⚡ Analizar consumo mA", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = LabCodeBg,
+                        labelColor = CyanAccent
+                    ),
+                    modifier = Modifier.testTag("shortcut_power_analyzer_chip")
+                )
+                AssistChip(
+                    onClick = onOpenIcFinder,
+                    label = { Text("🔍 Buscador de ICs y Reemplazos", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = LabCodeBg,
+                        labelColor = AmberAccent
+                    ),
+                    modifier = Modifier.testTag("shortcut_ic_finder_chip")
                 )
             }
 

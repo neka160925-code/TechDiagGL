@@ -5,6 +5,38 @@ import com.example.model.AcademyModule
 object OfflineAcademyData {
     val modules: List<AcademyModule> = listOf(
         AcademyModule(
+            id = "m0",
+            code = "M0",
+            title = "Primeros Pasos y Seguridad en Taller",
+            subtitle = "Herramientas esenciales, protección antiestática (ESD) y orden seguro de desarme.",
+            durationLabel = "15 min · Base Segura",
+            sections = listOf(
+                "1. Kit de herramientas esenciales en mesa" to
+                    "• Multímetro digital confiable (preferible True RMS con Modo Diodo y Continuidad rápida) + puntas finas tipo aguja.\n" +
+                    "• Destornilladores de precisión magnetizados (PH00, PH0, Torx T5) y mapa magnético para tornillos.\n" +
+                    "• Espátulas plásticas (spudger) para palanca suave y flex; nunca uses destornilladores metálicos cerca de conectores.\n" +
+                    "• Alcohol isopropílico (>= 99%) y cepillo antiestático para limpieza sin dejar residuos conductores.",
+                "2. Protección Antiestática (ESD) real" to
+                    "• El cuerpo humano acumula miles de voltios de electricidad estática imperceptibles al tacto, capaces de dañar RAM, chips BIOS o PCH/CPU al instante.\n" +
+                    "• Usa pulsera o tapete antiestático conectado a tierra; antes de tocar una placa madre, descarga tu mano tocando el chasis metálico del banco o una parte metálica conectada.\n" +
+                    "• Sujeta memorias RAM, SSD y tarjetas madre siempre por los bordes, evitando tocar contactos dorados o pines de integrados.",
+                "3. Orden seguro de desarme paso a paso" to
+                    "1. Apaga el equipo por completo (no solo suspensión) y desconecta el cargador y periféricos USB.\n" +
+                    "2. Retira la tapa inferior organizando cada tornillo por tamaño/ubicación (un tornillo largo en un poste corto perfora la placa o levanta pistas internas).\n" +
+                    "3. ¡REGLA DE ORO!: Desconecta SIEMPRE la batería interna como primer paso antes de tocar ventiladores, RAM, SSD o cable de pantalla eDP.\n" +
+                    "4. Mantén presionado el botón Power durante 10 segundos tras quitar la batería para descargar capacitores.\n" +
+                    "5. Haz inspección visual con buena luz/lupa antes de conectar el multímetro o encender."
+            ),
+            keyRules = listOf(
+                "Desconecta cargador y batería interna ANTES de tocar cualquier flex, RAM o conector eDP.",
+                "Usa mapa o charola magnética para no intercambiar tornillos largos por cortos.",
+                "Descarga la estática tocando metal antes de manipular componentes electrónicos sensibles."
+            ),
+            practiceTopicPrompt = "Módulo M0 (Primeros pasos, herramientas y seguridad ESD): plantea un escenario realista de desarme de laptop donde el técnico debe decidir el orden seguro antes de desconectar pantalla eDP, limpiar polvo o retirar tornillos.",
+            technicalWarning = "Jamás desconectes el cable flex de pantalla (eDP) o manipules tornillos sobre la placa mientras la batería interna siga conectada: un chispazo mínimo quema el fusible de backlight o el procesador.",
+            measurementPoint = "Inspección inicial sin energía: batería desconectada + botón Power presionado 10s -> 0.00V residuales en riel principal antes de medir o desarmar."
+        ),
+        AcademyModule(
             id = "m1",
             code = "M1",
             title = "Voltaje, Corriente, Resistencia y Ley de Ohm",
