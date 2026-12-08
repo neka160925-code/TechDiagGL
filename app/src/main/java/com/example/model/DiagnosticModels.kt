@@ -131,3 +131,32 @@ data class ChecklistGuide(
     val estimatedTime: String,
     val steps: List<ChecklistStep>
 )
+
+data class AppReleaseInfo(
+    val tagName: String,
+    val releaseName: String,
+    val changelog: String,
+    val apkDownloadUrl: String?,
+    val releasePageUrl: String,
+    val apkSizeBytes: Long,
+    val publishedAt: String
+)
+
+data class AcademyModule(
+    val id: String,
+    val code: String,
+    val title: String,
+    val subtitle: String,
+    val durationLabel: String,
+    val sections: List<Pair<String, String>>,
+    val keyRules: List<String>,
+    val practiceTopicPrompt: String
+)
+
+data class ScannedDeviceInfo(
+    val brand: String,
+    val model: String,
+    val motherboardRev: String
+)
+
+

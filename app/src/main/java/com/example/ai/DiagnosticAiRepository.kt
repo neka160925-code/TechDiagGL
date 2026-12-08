@@ -2,10 +2,12 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.model.AcademyModule
 import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.InterrogationMessage
+import com.example.model.ScannedDeviceInfo
 import com.example.model.WorkshopCase
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -14,6 +16,7 @@ import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
@@ -25,6 +28,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 private const val TAG = "DiagnosticAiRepo"
 private const val PRIMARY_TIMEOUT_MS = 28_000L
@@ -172,6 +176,62 @@ REGLAS:
             modelName = "gemini-3.5-flash-lite",
             thinkingLevel = ThinkingLevel.MINIMAL,
             systemText = INTERROGATION_SYSTEM_PROMPT,
+            enableGoogleSearch = false
+        )
+    }
+
+    private val labelSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "brand" to Schema.string(description = "Marca del equipo o placa madre, ej. Lenovo, HP, Dell, Asus"),
+                "model" to Schema.string(description = "Modelo comercial o número de parte exacto del equipo"),
+                "motherboardRev" to Schema.string(description = "Código de placa o revisión si aparece visible, vacío si no")
+            )
+        )
+    }
+
+    private val primaryLabelModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = labelSchema
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val fallbackLabelModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = labelSchema
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    private val primaryAcademyModel by lazy {
+        buildModel(
+            modelName = "gemini-4-hydrogen",
+            thinkingLevel = ThinkingLevel.LOW,
+            systemText = "Eres instructor sénior de electrónica de placas madre en español. Plantea casos prácticos realistas con mediciones numéricas de multímetro/fuente de laboratorio y evalúa respuestas técnicas de manera didáctica.",
+            enableGoogleSearch = false
+        )
+    }
+
+    private val fallbackAcademyModel by lazy {
+        buildModel(
+            modelName = "gemini-3.5-flash-lite",
+            thinkingLevel = ThinkingLevel.MINIMAL,
+            systemText = "Eres instructor sénior de electrónica de placas madre en español. Plantea casos prácticos realistas con mediciones numéricas de multímetro/fuente de laboratorio y evalúa respuestas técnicas de manera didáctica.",
             enableGoogleSearch = false
         )
     }
@@ -430,6 +490,180 @@ REGLAS:
         }
 
         text(sb.toString())
+    }
+
+    suspend fun extractDeviceInfoFromLabel(bitmap: Bitmap): ScannedDeviceInfo {
+        val prompt = content {
+            image(bitmap)
+            text(
+                "Lee la etiqueta inferior del equipo o serigrafía de la placa madre. " +
+                    "Extrae únicamente la marca (brand), el modelo exacto (model) y el código/revisión de placa madre (motherboardRev) si es visible."
+            )
+        }
+        val models = listOf(primaryLabelModel, fallbackLabelModel)
+        val attempts = listOf(
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    buf.append(chunk.text.orEmpty())
+                }
+                buf.toString()
+            },
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    buf.append(chunk.text.orEmpty())
+                }
+                buf.toString()
+            }
+        )
+        val (_, jsonStr) = executeModelPipeline(attempts, models)
+        val json = JSONObject(jsonStr)
+        return ScannedDeviceInfo(
+            brand = json.optString("brand").trim(),
+            model = json.optString("model").trim(),
+            motherboardRev = json.optString("motherboardRev").trim()
+        )
+    }
+
+    suspend fun generateAcademyPracticeCase(
+        module: AcademyModule,
+        onChunkText: (String) -> Unit
+    ): String {
+        val prompt = """
+Genera un CASO DE TALLER PRÁCTICO para entrenar al estudiante sobre el ${module.code}: ${module.title}.
+${module.practiceTopicPrompt}
+
+Incluye:
+1. Equipo y síntoma inicial en mesa.
+2. 3 o 4 lecturas exactas reales tomadas con multímetro o fuente de laboratorio (voltajes, caídas en modo diodo, resistencia o mA).
+3. Pregunta final concreta para el alumno: ¿Qué etapa o componente está fallando, por qué y qué prueba final harías antes de reemplazar?
+NO reveles todavía la solución final; espera la respuesta del estudiante.
+        """.trimIndent()
+
+        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val attempts = listOf(
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            },
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            }
+        )
+        val (_, result) = executeModelPipeline(attempts, models)
+        if (result.isBlank()) throw IllegalStateException("No se pudo generar el caso de práctica.")
+        return result
+    }
+
+    suspend fun evaluateAcademyAnswer(
+        module: AcademyModule,
+        casePrompt: String,
+        studentAnswer: String,
+        onChunkText: (String) -> Unit
+    ): String {
+        val prompt = """
+Módulo evaluado: ${module.code} - ${module.title}
+Caso planteado al alumno:
+$casePrompt
+
+Respuesta del alumno:
+$studentAnswer
+
+Evalúa técnicamente su respuesta:
+- Indica claramente al inicio si su diagnóstico es CORRECTO, PARCIAL o INCORRECTO.
+- Explica qué acertó y qué omitió o confundió respecto a las mediciones entregadas.
+- Entrega la resolución técnica completa paso a paso para reforzar el aprendizaje en mesa.
+        """.trimIndent()
+
+        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val attempts = listOf(
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            },
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            }
+        )
+        val (_, result) = executeModelPipeline(attempts, models)
+        if (result.isBlank()) throw IllegalStateException("No se pudo evaluar la respuesta.")
+        return result
+    }
+
+    suspend fun generateCustomAcademyLesson(
+        topic: String,
+        onChunkText: (String) -> Unit
+    ): String {
+        val prompt = """
+Genera una CLASE PERSONALIZADA DE TALLER sobre el siguiente tema o componente solicitado por el técnico:
+"$topic"
+
+Estructura la lección en español claro y didáctico con estos 4 apartados:
+1. 🎯 Explicación Práctica en Taller: Qué es, cómo funciona dentro de una PC/laptop y fallas típicas reales.
+2. 📏 Mediciones Clave con Multímetro / Fuente: Valores normales en voltaje DC, modo diodo, ohmios y consumo en mA, además de cómo identificar un corto o daño.
+3. 🛠️ Precauciones y Pasos de Reemplazo / Reparación: Herramientas, temperatura o protocolos seguros en mesa.
+4. 🧪 Mini Caso de Prueba: Plantea un escenario corto con 3 mediciones reales para que el técnico practique lo aprendido (sin revelar la respuesta al final).
+        """.trimIndent()
+
+        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val attempts = listOf(
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            },
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+                val buf = StringBuilder()
+                m.generateContentStream(prompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onChunkText(buf.toString())
+                    }
+                }
+                buf.toString()
+            }
+        )
+        val (_, result) = executeModelPipeline(attempts, models)
+        if (result.isBlank()) throw IllegalStateException("No se pudo generar la clase personalizada.")
+        return result
     }
 
     fun parseSections(rawText: String): List<DiagnosticSection> {

@@ -7,13 +7,18 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.ai.DiagnosticAiRepository
 import com.example.ai.DiagnosticStreamUpdate
+import com.example.data.GitHubReleaseChecker
 import com.example.data.WorkshopDataStore
+import com.example.model.AcademyModule
+import com.example.model.AppReleaseInfo
 import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticReport
 import com.example.model.InterrogationMessage
 import com.example.model.WorkshopCase
+import com.example.util.PdfReportExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,10 +42,72 @@ sealed interface DiagnosticUiState {
     data class Error(val message: String) : DiagnosticUiState
 }
 
+sealed interface UpdateCheckUiState {
+    data object Hidden : UpdateCheckUiState
+    data object Checking : UpdateCheckUiState
+    data class UpToDate(val currentTag: String, val remoteTag: String) : UpdateCheckUiState
+    data class UpdateAvailable(val release: AppReleaseInfo, val currentTag: String) : UpdateCheckUiState
+    data class Error(val message: String, val currentTag: String) : UpdateCheckUiState
+}
+
+sealed interface AcademyPracticeUiState {
+    data object Hidden : AcademyPracticeUiState
+    data class GeneratingCase(val module: AcademyModule, val partialText: String) : AcademyPracticeUiState
+    data class ReadyForAnswer(val module: AcademyModule, val caseText: String) : AcademyPracticeUiState
+    data class Evaluating(
+        val module: AcademyModule,
+        val caseText: String,
+        val studentAnswer: String,
+        val partialEval: String
+    ) : AcademyPracticeUiState
+    data class Evaluated(
+        val module: AcademyModule,
+        val caseText: String,
+        val studentAnswer: String,
+        val evaluationText: String
+    ) : AcademyPracticeUiState
+    data class Error(val module: AcademyModule, val message: String) : AcademyPracticeUiState
+}
+
+sealed interface CustomLessonUiState {
+    data object Idle : CustomLessonUiState
+    data class Generating(val topic: String, val partialText: String) : CustomLessonUiState
+    data class Ready(val topic: String, val lessonText: String) : CustomLessonUiState
+    data class Error(val topic: String, val message: String) : CustomLessonUiState
+}
+
 class TechDiagViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dataStore = WorkshopDataStore(application.applicationContext)
     private val aiRepository = DiagnosticAiRepository()
+    private val releaseChecker = GitHubReleaseChecker()
+
+    private val _updateUiState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Hidden)
+    val updateUiState: StateFlow<UpdateCheckUiState> = _updateUiState.asStateFlow()
+
+    private val _academyPracticeState = MutableStateFlow<AcademyPracticeUiState>(AcademyPracticeUiState.Hidden)
+    val academyPracticeState: StateFlow<AcademyPracticeUiState> = _academyPracticeState.asStateFlow()
+
+    private val _customLessonState = MutableStateFlow<CustomLessonUiState>(CustomLessonUiState.Idle)
+    val customLessonState: StateFlow<CustomLessonUiState> = _customLessonState.asStateFlow()
+
+    private val _isScanningLabel = MutableStateFlow(false)
+    val isScanningLabel: StateFlow<Boolean> = _isScanningLabel.asStateFlow()
+
+    private val _isExportingPdf = MutableStateFlow(false)
+    val isExportingPdf: StateFlow<Boolean> = _isExportingPdf.asStateFlow()
+
+    val trackedVersion: StateFlow<String> = dataStore.trackedVersionFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = "v${BuildConfig.VERSION_NAME}"
+    )
+
+    val completedAcademyModules: StateFlow<Set<String>> = dataStore.completedAcademyModulesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptySet()
+    )
 
     private val _input = MutableStateFlow(DiagnosticInput())
     val input: StateFlow<DiagnosticInput> = _input.asStateFlow()
@@ -314,6 +382,181 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             dataStore.resetChecklistSteps(stepIds)
         }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            val currentTag = dataStore.trackedVersionFlow.first()
+            _updateUiState.value = UpdateCheckUiState.Checking
+            try {
+                val latest = releaseChecker.fetchLatestRelease()
+                if (releaseChecker.isNewerVersion(latest.tagName, currentTag)) {
+                    _updateUiState.value = UpdateCheckUiState.UpdateAvailable(
+                        release = latest,
+                        currentTag = currentTag
+                    )
+                } else {
+                    _updateUiState.value = UpdateCheckUiState.UpToDate(
+                        currentTag = currentTag,
+                        remoteTag = latest.tagName
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error buscando actualizaciones en GitHub", e)
+                _updateUiState.value = UpdateCheckUiState.Error(
+                    message = e.localizedMessage ?: "No se pudo consultar GitHub Releases.",
+                    currentTag = currentTag
+                )
+            }
+        }
+    }
+
+    fun markVersionInstalled(tag: String) {
+        viewModelScope.launch {
+            dataStore.setTrackedVersion(tag)
+            _workshopFeedback.value = "Versión $tag registrada en DataStore."
+            _updateUiState.value = UpdateCheckUiState.Hidden
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateUiState.value = UpdateCheckUiState.Hidden
+    }
+
+    fun scanDeviceLabel(uri: Uri) {
+        if (_isScanningLabel.value) return
+        viewModelScope.launch {
+            _isScanningLabel.value = true
+            try {
+                val bitmap = decodeScaledBitmap(uri)
+                if (bitmap == null) {
+                    _workshopFeedback.value = "No se pudo leer la imagen capturada."
+                    return@launch
+                }
+                val info = aiRepository.extractDeviceInfoFromLabel(bitmap)
+                _input.value = _input.value.copy(
+                    brand = info.brand.ifBlank { _input.value.brand },
+                    model = info.model.ifBlank { _input.value.model },
+                    motherboardRev = info.motherboardRev.ifBlank { _input.value.motherboardRev }
+                )
+                val foundSummary = listOf(info.brand, info.model, info.motherboardRev)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                _workshopFeedback.value = if (foundSummary.isNotBlank()) {
+                    "Etiqueta detectada: $foundSummary"
+                } else {
+                    "No se distinguió texto de modelo en la foto."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error escaneando etiqueta", e)
+                _workshopFeedback.value = "No se pudo escanear la etiqueta: ${e.localizedMessage ?: "error de IA"}"
+            } finally {
+                _isScanningLabel.value = false
+            }
+        }
+    }
+
+    fun exportReportToPdf(report: DiagnosticReport, onReadyToShare: (Uri) -> Unit) {
+        if (_isExportingPdf.value) return
+        viewModelScope.launch {
+            _isExportingPdf.value = true
+            try {
+                val pdfUri = PdfReportExporter.exportDiagnosticReport(getApplication(), report)
+                onReadyToShare(pdfUri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error generando PDF", e)
+                _workshopFeedback.value = "No se pudo generar el PDF: ${e.localizedMessage ?: "error inesperado"}"
+            } finally {
+                _isExportingPdf.value = false
+            }
+        }
+    }
+
+    fun toggleAcademyModuleCompleted(moduleId: String, completed: Boolean) {
+        viewModelScope.launch {
+            dataStore.setAcademyModuleCompleted(moduleId, completed)
+        }
+    }
+
+    fun startAcademyPractice(module: AcademyModule) {
+        viewModelScope.launch {
+            _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module, "")
+            try {
+                val caseText = aiRepository.generateAcademyPracticeCase(module) { partial ->
+                    _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module, partial)
+                }
+                _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(module, caseText)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error generando caso de práctica", e)
+                _academyPracticeState.value = AcademyPracticeUiState.Error(
+                    module = module,
+                    message = e.localizedMessage ?: "Error al generar el caso práctico."
+                )
+            }
+        }
+    }
+
+    fun submitAcademyAnswer(module: AcademyModule, caseText: String, studentAnswer: String) {
+        val trimmed = studentAnswer.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, caseText, trimmed, "")
+            try {
+                val evalText = aiRepository.evaluateAcademyAnswer(module, caseText, trimmed) { partial ->
+                    _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, caseText, trimmed, partial)
+                }
+                _academyPracticeState.value = AcademyPracticeUiState.Evaluated(module, caseText, trimmed, evalText)
+                if (evalText.contains("CORRECTO", ignoreCase = true) && !evalText.contains("INCORRECTO", ignoreCase = true)) {
+                    dataStore.setAcademyModuleCompleted(module.id, true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error evaluando respuesta de práctica", e)
+                _academyPracticeState.value = AcademyPracticeUiState.Error(
+                    module = module,
+                    message = e.localizedMessage ?: "Error al evaluar tu respuesta."
+                )
+            }
+        }
+    }
+
+    fun dismissAcademyPractice() {
+        _academyPracticeState.value = AcademyPracticeUiState.Hidden
+    }
+
+    fun generateCustomLesson(topic: String) {
+        val trimmed = topic.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            _customLessonState.value = CustomLessonUiState.Generating(trimmed, "")
+            try {
+                val lessonText = aiRepository.generateCustomAcademyLesson(trimmed) { partial ->
+                    _customLessonState.value = CustomLessonUiState.Generating(trimmed, partial)
+                }
+                _customLessonState.value = CustomLessonUiState.Ready(trimmed, lessonText)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error generando clase personalizada", e)
+                _customLessonState.value = CustomLessonUiState.Error(
+                    topic = trimmed,
+                    message = e.localizedMessage ?: "No se pudo generar la clase personalizada."
+                )
+            }
+        }
+    }
+
+    fun clearCustomLesson() {
+        _customLessonState.value = CustomLessonUiState.Idle
     }
 
     private suspend fun decodeScaledBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {

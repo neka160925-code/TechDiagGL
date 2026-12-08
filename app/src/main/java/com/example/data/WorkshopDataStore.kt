@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
@@ -26,6 +27,8 @@ class WorkshopDataStore(private val context: Context) {
         val HISTORY_JSON = stringPreferencesKey("diagnostic_history_json")
         val WORKSHOP_CASES_JSON = stringPreferencesKey("workshop_solved_cases_json")
         val CHECKLIST_PROGRESS_JSON = stringPreferencesKey("checklist_progress_json")
+        val TRACKED_VERSION_TAG = stringPreferencesKey("tracked_version_tag")
+        val ACADEMY_MODULES_JSON = stringPreferencesKey("academy_completed_modules_json")
     }
 
     val historyFlow: Flow<List<DiagnosticReport>> = context.techDiagDataStore.data.map { prefs ->
@@ -38,6 +41,31 @@ class WorkshopDataStore(private val context: Context) {
 
     val checklistProgressFlow: Flow<Map<String, Boolean>> = context.techDiagDataStore.data.map { prefs ->
         decodeChecklistProgress(prefs[Keys.CHECKLIST_PROGRESS_JSON].orEmpty())
+    }
+
+    val trackedVersionFlow: Flow<String> = context.techDiagDataStore.data.map { prefs ->
+        prefs[Keys.TRACKED_VERSION_TAG]?.takeIf { it.isNotBlank() }
+            ?: "v${BuildConfig.VERSION_NAME}"
+    }
+
+    val completedAcademyModulesFlow: Flow<Set<String>> = context.techDiagDataStore.data.map { prefs ->
+        decodeStringSet(prefs[Keys.ACADEMY_MODULES_JSON].orEmpty())
+    }
+
+    suspend fun setTrackedVersion(tag: String) {
+        context.techDiagDataStore.edit { prefs ->
+            prefs[Keys.TRACKED_VERSION_TAG] = tag.trim()
+        }
+    }
+
+    suspend fun setAcademyModuleCompleted(moduleId: String, completed: Boolean) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodeStringSet(prefs[Keys.ACADEMY_MODULES_JSON].orEmpty()).toMutableSet()
+            if (completed) current.add(moduleId) else current.remove(moduleId)
+            val arr = JSONArray()
+            current.forEach { arr.put(it) }
+            prefs[Keys.ACADEMY_MODULES_JSON] = arr.toString()
+        }
     }
 
     suspend fun saveDiagnosticReport(report: DiagnosticReport) {
@@ -279,5 +307,13 @@ class WorkshopDataStore(private val context: Context) {
             }
             result
         }.getOrDefault(emptyMap())
+    }
+
+    private fun decodeStringSet(raw: String): Set<String> {
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+        }.getOrDefault(emptySet())
     }
 }

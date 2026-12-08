@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Keyboard
@@ -28,9 +29,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
@@ -80,10 +81,11 @@ fun WorkshopManualScreen(
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
             )
 
-            TabRow(
+            ScrollableTabRow(
                 selectedTabIndex = selectedSubTab,
                 containerColor = SlateBg,
                 contentColor = CyanAccent,
+                edgePadding = 12.dp,
                 indicator = { tabPositions ->
                     TabRowDefaults.SecondaryIndicator(
                         modifier = Modifier.tabIndicatorOffset(tabPositions[selectedSubTab]),
@@ -94,18 +96,24 @@ fun WorkshopManualScreen(
                 Tab(
                     selected = selectedSubTab == 0,
                     onClick = { selectedSubTab = 0 },
-                    text = { Text("Voltajes & Multímetro") },
+                    text = { Text("Voltajes") },
                     icon = { Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 Tab(
                     selected = selectedSubTab == 1,
                     onClick = { selectedSubTab = 1 },
-                    text = { Text("Teclas BIOS") },
-                    icon = { Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    text = { Text("Diagramas y Calc.") },
+                    icon = { Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 Tab(
                     selected = selectedSubTab == 2,
                     onClick = { selectedSubTab = 2 },
+                    text = { Text("Teclas BIOS") },
+                    icon = { Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                Tab(
+                    selected = selectedSubTab == 3,
+                    onClick = { selectedSubTab = 3 },
                     text = { Text("Comandos") },
                     icon = { Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
@@ -115,8 +123,9 @@ fun WorkshopManualScreen(
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             when (selectedSubTab) {
                 0 -> VoltagesAndMultimeterList(modifier = Modifier.widthIn(max = 840.dp))
-                1 -> BiosKeysList(modifier = Modifier.widthIn(max = 840.dp))
-                2 -> WindowsCommandsList(
+                1 -> DiagramsAndCalculatorsSection(modifier = Modifier.widthIn(max = 840.dp))
+                2 -> BiosKeysList(modifier = Modifier.widthIn(max = 840.dp))
+                3 -> WindowsCommandsList(
                     modifier = Modifier.widthIn(max = 840.dp),
                     onCopyCommand = { cmd ->
                         clipboard.setText(AnnotatedString(cmd))

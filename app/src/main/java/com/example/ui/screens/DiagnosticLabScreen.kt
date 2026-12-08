@@ -53,8 +53,10 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -135,6 +137,8 @@ fun DiagnosticLabScreen(
     isInterrogating: Boolean,
     interrogationError: String?,
     workshopFeedback: String?,
+    isScanningLabel: Boolean,
+    isExportingPdf: Boolean,
     onBrandChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
     onMotherboardChange: (String) -> Unit,
@@ -145,6 +149,8 @@ fun DiagnosticLabScreen(
     onWebSearchToggle: (Boolean) -> Unit,
     onImageSelected: (Uri?) -> Unit,
     onClearImage: () -> Unit,
+    onScanModelLabel: (Uri) -> Unit,
+    onExportPdf: (DiagnosticReport) -> Unit,
     onRunDiagnosis: () -> Unit,
     onSendInterrogation: (String) -> Unit,
     onSaveWorkshopCase: (String, String, String, String, String, String) -> Unit,
@@ -156,6 +162,8 @@ fun DiagnosticLabScreen(
     val clipboard = LocalClipboardManager.current
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingLabelUri by remember { mutableStateOf<Uri?>(null) }
+    var isLabelPermissionRequest by remember { mutableStateOf(false) }
     var showSaveCaseDialog by remember { mutableStateOf(false) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
@@ -166,13 +174,27 @@ fun DiagnosticLabScreen(
         }
     }
 
+    val takeLabelPictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingLabelUri
+        if (success && uri != null) {
+            onScanModelLabel(uri)
+        }
+    }
+
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             val uri = createTempPhotoUri(context)
-            pendingCameraUri = uri
-            takePictureLauncher.launch(uri)
+            if (isLabelPermissionRequest) {
+                pendingLabelUri = uri
+                takeLabelPictureLauncher.launch(uri)
+            } else {
+                pendingCameraUri = uri
+                takePictureLauncher.launch(uri)
+            }
         } else {
             onShowToast("Permiso de cámara denegado. Puedes usar Galería sin permisos.")
         }
@@ -213,6 +235,7 @@ fun DiagnosticLabScreen(
                     input = input,
                     attachedImageUri = attachedImageUri,
                     isLoading = uiState is DiagnosticUiState.Loading || uiState is DiagnosticUiState.Streaming,
+                    isScanningLabel = isScanningLabel,
                     onBrandChange = onBrandChange,
                     onModelChange = onModelChange,
                     onMotherboardChange = onMotherboardChange,
@@ -221,6 +244,20 @@ fun DiagnosticLabScreen(
                     onLedChange = onLedChange,
                     onPowerDrawChange = onPowerDrawChange,
                     onWebSearchToggle = onWebSearchToggle,
+                    onScanLabelClick = {
+                        val hasPermission = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPermission) {
+                            val uri = createTempPhotoUri(context)
+                            pendingLabelUri = uri
+                            takeLabelPictureLauncher.launch(uri)
+                        } else {
+                            isLabelPermissionRequest = true
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
                     onOpenCamera = {
                         val hasPermission = ContextCompat.checkSelfPermission(
                             context,
@@ -231,6 +268,7 @@ fun DiagnosticLabScreen(
                             pendingCameraUri = uri
                             takePictureLauncher.launch(uri)
                         } else {
+                            isLabelPermissionRequest = false
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     },
@@ -331,6 +369,38 @@ fun DiagnosticLabScreen(
                                     }
                                 }
                             )
+                        }
+                    }
+
+                    item {
+                        OutlinedButton(
+                            onClick = { onExportPdf(report) },
+                            enabled = !isExportingPdf,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("export_pdf_button"),
+                            border = BorderStroke(1.dp, CyanAccent),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            if (isExportingPdf) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = CyanAccent,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Generando PDF...")
+                            } else {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "📄 Generar Informe PDF",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 
@@ -465,6 +535,7 @@ private fun DiagnosticInputCard(
     input: DiagnosticInput,
     attachedImageUri: Uri?,
     isLoading: Boolean,
+    isScanningLabel: Boolean,
     onBrandChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
     onMotherboardChange: (String) -> Unit,
@@ -473,6 +544,7 @@ private fun DiagnosticInputCard(
     onLedChange: (String) -> Unit,
     onPowerDrawChange: (String) -> Unit,
     onWebSearchToggle: (Boolean) -> Unit,
+    onScanLabelClick: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenGallery: () -> Unit,
     onClearImage: () -> Unit,
@@ -498,11 +570,37 @@ private fun DiagnosticInputCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "Datos del Equipo en Mesa",
-                style = MaterialTheme.typography.titleMedium,
-                color = CyanAccent
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Datos del Equipo en Mesa",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CyanAccent
+                )
+                OutlinedButton(
+                    onClick = onScanLabelClick,
+                    enabled = !isScanningLabel,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("scan_model_camera_button")
+                ) {
+                    if (isScanningLabel) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = CyanAccent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Leyendo...", style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Escanear etiqueta de modelo con cámara", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Escanear Modelo", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(

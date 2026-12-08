@@ -1,0 +1,713 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.OfflineAcademyData
+import com.example.model.AcademyModule
+import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.CoralError
+import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.SlateBg
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.viewmodel.AcademyPracticeUiState
+import com.example.viewmodel.CustomLessonUiState
+
+@Composable
+fun AcademyScreen(
+    completedModules: Set<String>,
+    practiceState: AcademyPracticeUiState,
+    customLessonState: CustomLessonUiState,
+    onToggleModuleCompleted: (String, Boolean) -> Unit,
+    onStartPractice: (AcademyModule) -> Unit,
+    onSubmitAnswer: (AcademyModule, String, String) -> Unit,
+    onDismissPractice: () -> Unit,
+    onGenerateCustomLesson: (String) -> Unit,
+    onClearCustomLesson: () -> Unit,
+    onShowToast: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val modules = OfflineAcademyData.modules
+    val expandedMap = remember { mutableStateMapOf("m1" to true) }
+    val completedCount = modules.count { completedModules.contains(it.id) }
+    val progressRatio = completedCount.toFloat() / modules.size.coerceAtLeast(1).toFloat()
+    val clipboard = LocalClipboardManager.current
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 840.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f)),
+                    colors = CardDefaults.cardColors(containerColor = SlateCard)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.School, contentDescription = null, tint = CyanAccent)
+                            Column {
+                                Text(
+                                    text = "🎓 Curso Electrónica de Taller (10 Módulos)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Formación profesional desde Ley de Ohm hasta rework SMD, BIOS CH341A, backlight eDP y recuperación UEFI.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { progressRatio },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = EmeraldAccent,
+                            trackColor = SlateBg
+                        )
+                        Text(
+                            text = "Progreso del curso: $completedCount de ${modules.size} módulos completados",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldAccent
+                        )
+                    }
+                }
+            }
+
+            item {
+                CustomLessonGeneratorCard(
+                    state = customLessonState,
+                    onGenerate = onGenerateCustomLesson,
+                    onClear = onClearCustomLesson,
+                    onCopy = { text ->
+                        clipboard.setText(AnnotatedString(text))
+                        onShowToast("Clase personalizada copiada")
+                    },
+                    onPracticeTopic = { topic ->
+                        onStartPractice(
+                            AcademyModule(
+                                id = "custom_${topic.hashCode()}",
+                                code = "IA",
+                                title = topic,
+                                subtitle = "Práctica personalizada a demanda",
+                                durationLabel = "A medida",
+                                sections = emptyList(),
+                                keyRules = emptyList(),
+                                practiceTopicPrompt = "Tema personalizado elegido por el técnico: $topic. Plantea un caso práctico realista en mesa con lecturas de multímetro o fuente de laboratorio sobre este tema."
+                            )
+                        )
+                    }
+                )
+            }
+
+            items(modules, key = { it.id }) { module ->
+                val isCompleted = completedModules.contains(module.id)
+                val isExpanded = expandedMap[module.id] ?: false
+                AcademyModuleCard(
+                    module = module,
+                    isCompleted = isCompleted,
+                    isExpanded = isExpanded,
+                    onToggleExpand = { expandedMap[module.id] = !isExpanded },
+                    onToggleComplete = { onToggleModuleCompleted(module.id, !isCompleted) },
+                    onStartPractice = { onStartPractice(module) }
+                )
+            }
+        }
+    }
+
+    if (practiceState !is AcademyPracticeUiState.Hidden) {
+        AcademyPracticeDialog(
+            state = practiceState,
+            onSubmitAnswer = onSubmitAnswer,
+            onRetry = onStartPractice,
+            onMarkCompleted = { id ->
+                if (!id.startsWith("custom_")) {
+                    onToggleModuleCompleted(id, true)
+                }
+            },
+            onDismiss = onDismissPractice
+        )
+    }
+}
+
+@Composable
+private fun CustomLessonGeneratorCard(
+    state: CustomLessonUiState,
+    onGenerate: (String) -> Unit,
+    onClear: () -> Unit,
+    onCopy: (String) -> Unit,
+    onPracticeTopic: (String) -> Unit
+) {
+    var topicDraft by rememberSaveable { mutableStateOf("") }
+    val quickTopics = listOf(
+        "IC de carga BQ24780S",
+        "Controlador USB-C CD3217",
+        "DrMOS de VCore",
+        "Limpia región Intel ME"
+    )
+    val isBusy = state is CustomLessonUiState.Generating
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.55f)),
+        colors = CardDefaults.cardColors(containerColor = SlateCard)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "🎯 Aprender un tema específico",
+                style = MaterialTheme.typography.titleSmall,
+                color = AmberAccent,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Escribe cualquier integrado, circuito o falla y la IA generará una clase estructurada con mediciones clave y un caso de prueba.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            OutlinedTextField(
+                value = topicDraft,
+                onValueChange = { topicDraft = it },
+                placeholder = { Text("Ej: MOSFET canal P entrada 19V, falla VRM, eDP backlight...") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = AmberAccent,
+                    unfocusedBorderColor = SlateBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_lesson_topic_input")
+            )
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                quickTopics.forEach { preset ->
+                    AssistChip(
+                        onClick = {
+                            topicDraft = preset
+                            if (!isBusy) onGenerate(preset)
+                        },
+                        label = { Text(preset, style = MaterialTheme.typography.bodySmall) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = SlateBg,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onGenerate(topicDraft) },
+                enabled = !isBusy && topicDraft.isNotBlank(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("generate_custom_lesson_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AmberAccent,
+                    contentColor = SlateBg
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SlateBg, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Generando clase técnica...", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Generar Clase Personalizada IA", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            when (state) {
+                is CustomLessonUiState.Idle -> Unit
+                is CustomLessonUiState.Generating -> {
+                    if (state.partialText.isNotBlank()) {
+                        Surface(
+                            color = SlateBg,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = state.partialText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+
+                is CustomLessonUiState.Ready -> {
+                    Surface(
+                        color = SlateBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Clase: ${state.topic}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CyanAccent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row {
+                                    IconButton(
+                                        onClick = { onCopy(state.lessonText) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copiar clase", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = onClear,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Cerrar clase", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = SlateBorder)
+                            Text(
+                                text = state.lessonText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                            OutlinedButton(
+                                onClick = { onPracticeTopic(state.topic) },
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, EmeraldAccent),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldAccent)
+                            ) {
+                                Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("🧪 Practicar este tema con Caso IA")
+                            }
+                        }
+                    }
+                }
+
+                is CustomLessonUiState.Error -> {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoralError
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AcademyModuleCard(
+    module: AcademyModule,
+    isCompleted: Boolean,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleComplete: () -> Unit,
+    onStartPractice: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            when {
+                isCompleted -> EmeraldAccent.copy(alpha = 0.6f)
+                isExpanded -> CyanAccent.copy(alpha = 0.6f)
+                else -> SlateBorder
+            }
+        ),
+        colors = CardDefaults.cardColors(containerColor = SlateCard)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onToggleComplete,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = if (isCompleted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = if (isCompleted) "Marcar módulo como pendiente" else "Marcar módulo como completado",
+                        tint = if (isCompleted) EmeraldAccent else CyanAccent
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = CyanAccent.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = module.code,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanAccent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = module.durationLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = module.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = module.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (isExpanded) "Contraer lección" else "Expandir lección",
+                    tint = CyanAccent
+                )
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = SlateBorder)
+                    module.sections.forEach { (heading, body) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = heading,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CyanAccent
+                            )
+                            Text(
+                                text = body,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = SlateBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.4f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Reglas de oro en mesa:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AmberAccent
+                            )
+                            module.keyRules.forEach { rule ->
+                                Text(
+                                    text = "• $rule",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onStartPractice,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("practice_${module.id}_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldAccent,
+                            contentColor = SlateBg
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("🧪 Practicar Caso de Taller", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AcademyPracticeDialog(
+    state: AcademyPracticeUiState,
+    onSubmitAnswer: (AcademyModule, String, String) -> Unit,
+    onRetry: (AcademyModule) -> Unit,
+    onMarkCompleted: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var answerText by rememberSaveable { mutableStateOf("") }
+
+    val activeModule = when (state) {
+        is AcademyPracticeUiState.GeneratingCase -> state.module
+        is AcademyPracticeUiState.ReadyForAnswer -> state.module
+        is AcademyPracticeUiState.Evaluating -> state.module
+        is AcademyPracticeUiState.Evaluated -> state.module
+        is AcademyPracticeUiState.Error -> state.module
+        AcademyPracticeUiState.Hidden -> return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard,
+        titleContentColor = CyanAccent,
+        textContentColor = TextPrimary,
+        title = {
+            Text("🧪 Práctica ${activeModule.code}: ${activeModule.title}")
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (state) {
+                    is AcademyPracticeUiState.GeneratingCase -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = CyanAccent, strokeWidth = 2.dp)
+                            Text("Simulando falla real en mesa...", style = MaterialTheme.typography.labelMedium, color = CyanAccent)
+                        }
+                        if (state.partialText.isNotBlank()) {
+                            Text(state.partialText, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        }
+                    }
+
+                    is AcademyPracticeUiState.ReadyForAnswer -> {
+                        Surface(
+                            color = SlateBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SlateBorder)
+                        ) {
+                            Text(
+                                text = state.caseText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = answerText,
+                            onValueChange = { answerText = it },
+                            label = { Text("Tu diagnóstico y siguiente medición") },
+                            placeholder = { Text("Explica qué componente falla y qué probarías...") },
+                            minLines = 3,
+                            maxLines = 5,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldAccent,
+                                unfocusedBorderColor = SlateBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    is AcademyPracticeUiState.Evaluating -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = EmeraldAccent, strokeWidth = 2.dp)
+                            Text("Evaluando tu diagnóstico técnico...", style = MaterialTheme.typography.labelMedium, color = EmeraldAccent)
+                        }
+                        if (state.partialEval.isNotBlank()) {
+                            Text(state.partialEval, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        }
+                    }
+
+                    is AcademyPracticeUiState.Evaluated -> {
+                        Surface(
+                            color = SlateBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = state.evaluationText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                        if (!activeModule.id.startsWith("custom_")) {
+                            OutlinedButton(
+                                onClick = { onMarkCompleted(activeModule.id) },
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldAccent)
+                            ) {
+                                Text("Marcar ${activeModule.code} como completado")
+                            }
+                        }
+                    }
+
+                    is AcademyPracticeUiState.Error -> {
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CoralError
+                        )
+                        OutlinedButton(
+                            onClick = { onRetry(activeModule) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Reintentar caso", color = CyanAccent)
+                        }
+                    }
+
+                    AcademyPracticeUiState.Hidden -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            if (state is AcademyPracticeUiState.ReadyForAnswer) {
+                Button(
+                    onClick = {
+                        onSubmitAnswer(activeModule, state.caseText, answerText)
+                        answerText = ""
+                    },
+                    enabled = answerText.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent, contentColor = SlateBg)
+                ) {
+                    Text("Evaluar respuesta")
+                }
+            } else if (state is AcademyPracticeUiState.Evaluated) {
+                Button(
+                    onClick = { onRetry(activeModule) },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = SlateBg)
+                ) {
+                    Text("Otro caso")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar", color = TextSecondary)
+            }
+        }
+    )
+}
