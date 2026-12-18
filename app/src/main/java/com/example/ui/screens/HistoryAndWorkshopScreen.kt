@@ -109,12 +109,12 @@ fun HistoryAndWorkshopScreen(
     onClearHistory: () -> Unit,
     onSaveWorkshopCase: (String, String, String, String, String, String) -> Unit,
     onDeleteWorkshopCase: (String) -> Unit,
-    onSaveTechNote: (motherboardModel: String, title: String, noteText: String, photoUri: Uri?) -> Unit,
+    onSaveTechNote: (motherboardModel: String, faultDescription: String, measuredVoltage: String, solutionApplied: String, photoUri: Uri?) -> Unit,
     onDeleteTechNote: (String) -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Bitácora Rápida, 1 = Historial IA, 2 = Memoria Taller
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showAddCaseDialog by remember { mutableStateOf(false) }
     var showAddNoteDialog by remember { mutableStateOf(false) }
@@ -151,6 +151,9 @@ fun HistoryAndWorkshopScreen(
         else techNotes.filter {
             it.motherboardModel.lowercase().contains(q) ||
                 it.title.lowercase().contains(q) ||
+                it.faultDescription.lowercase().contains(q) ||
+                it.measuredVoltage.lowercase().contains(q) ||
+                it.solutionApplied.lowercase().contains(q) ||
                 it.noteText.lowercase().contains(q)
         }
     }
@@ -166,12 +169,12 @@ fun HistoryAndWorkshopScreen(
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Bitácora, Historial y Memoria",
+                        text = "Bitácora Rápida e Historial Offline",
                         style = MaterialTheme.typography.headlineMedium,
                         color = TextPrimary
                     )
                     Text(
-                        text = "Consulta diagnósticos sin internet, casos reales resueltos y tus apuntes técnicos con foto por modelo de placa madre.",
+                        text = "Guarda notas de reparación (modelo, falla, voltaje medido y solución) 100% offline en tu dispositivo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -189,7 +192,20 @@ fun HistoryAndWorkshopScreen(
                     FilterChip(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        label = { Text("Historial (${historyReports.size})") },
+                        label = { Text("Bitácora Rápida (${techNotes.size})") },
+                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("tech_notes_subtab_chip"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AmberAccent,
+                            selectedLabelColor = SlateBg,
+                            containerColor = SlateCard,
+                            labelColor = TextSecondary
+                        )
+                    )
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        label = { Text("Historial IA (${historyReports.size})") },
                         leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CyanAccent,
@@ -199,25 +215,12 @@ fun HistoryAndWorkshopScreen(
                         )
                     )
                     FilterChip(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
                         label = { Text("Memoria Taller (${workshopCases.size})") },
                         leadingIcon = { Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = EmeraldAccent,
-                            selectedLabelColor = SlateBg,
-                            containerColor = SlateCard,
-                            labelColor = TextSecondary
-                        )
-                    )
-                    FilterChip(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        label = { Text("Mis Apuntes (${techNotes.size})") },
-                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.testTag("tech_notes_subtab_chip"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AmberAccent,
                             selectedLabelColor = SlateBg,
                             containerColor = SlateCard,
                             labelColor = TextSecondary
@@ -232,7 +235,7 @@ fun HistoryAndWorkshopScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            if (selectedTab == 2) "Buscar apunte por placa madre, título o nota..."
+                            if (selectedTab == 0) "Buscar por modelo, falla, voltaje o solución..."
                             else "Buscar por modelo, placa, falla o componente..."
                         )
                     },
@@ -259,6 +262,38 @@ fun HistoryAndWorkshopScreen(
 
             when (selectedTab) {
                 0 -> {
+                    item {
+                        QuickRepairLogInlineCard(
+                            onSaveQuickNote = { model, fault, voltage, solution ->
+                                onSaveTechNote(model, fault, voltage, solution, null)
+                            },
+                            onOpenWithPhoto = { showAddNoteDialog = true }
+                        )
+                    }
+
+                    items(filteredNotes, key = { it.id }) { note ->
+                        TechNoteCard(
+                            note = note,
+                            onCopyModel = { model ->
+                                clipboard.setText(AnnotatedString(model))
+                                onShowToast("Copiado: $model")
+                            },
+                            onPreviewPhoto = { path -> previewPhotoPath = path },
+                            onDelete = { onDeleteTechNote(note.id) }
+                        )
+                    }
+
+                    if (filteredNotes.isEmpty()) {
+                        item {
+                            EmptyVaultCard(
+                                title = if (searchQuery.isBlank()) "Tu Bitácora Rápida está vacía" else "Sin coincidencias para \"$searchQuery\"",
+                                body = "Usa el formulario superior para anotar modelo, falla, voltaje medido y solución aplicada. Se guarda localmente sin necesitar internet."
+                            )
+                        }
+                    }
+                }
+
+                1 -> {
                     if (historyReports.isNotEmpty()) {
                         item {
                             Row(
@@ -290,7 +325,7 @@ fun HistoryAndWorkshopScreen(
                     }
                 }
 
-                1 -> {
+                else -> {
                     item {
                         Button(
                             onClick = { showAddCaseDialog = true },
@@ -323,47 +358,6 @@ fun HistoryAndWorkshopScreen(
                         }
                     }
                 }
-
-                else -> {
-                    item {
-                        Button(
-                            onClick = { showAddNoteDialog = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("add_tech_note_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AmberAccent,
-                                contentColor = SlateBg
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.AddAPhoto, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Nuevo Apunte Técnico con Foto", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    items(filteredNotes, key = { it.id }) { note ->
-                        TechNoteCard(
-                            note = note,
-                            onCopyModel = { model ->
-                                clipboard.setText(AnnotatedString(model))
-                                onShowToast("Placa copiada: $model")
-                            },
-                            onPreviewPhoto = { path -> previewPhotoPath = path },
-                            onDelete = { onDeleteTechNote(note.id) }
-                        )
-                    }
-
-                    if (filteredNotes.isEmpty()) {
-                        item {
-                            EmptyVaultCard(
-                                title = if (searchQuery.isBlank()) "Sin apuntes técnicos aún" else "Sin coincidencias para \"$searchQuery\"",
-                                body = "Documenta tus hallazgos propios por modelo de placa madre (ej. LA-H321P, NM-C121), líneas dañadas, puentes hechos y foto de la zona reparada."
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -381,8 +375,8 @@ fun HistoryAndWorkshopScreen(
     if (showAddNoteDialog) {
         TechNoteEditorDialog(
             onDismiss = { showAddNoteDialog = false },
-            onSave = { boardModel, title, body, photoUri ->
-                onSaveTechNote(boardModel, title, body, photoUri)
+            onSave = { boardModel, fault, voltage, solution, photoUri ->
+                onSaveTechNote(boardModel, fault, voltage, solution, photoUri)
                 showAddNoteDialog = false
             },
             onShowToast = onShowToast
@@ -565,6 +559,143 @@ private fun WorkshopCaseCard(
 }
 
 @Composable
+private fun QuickRepairLogInlineCard(
+    onSaveQuickNote: (model: String, fault: String, voltage: String, solution: String) -> Unit,
+    onOpenWithPhoto: () -> Unit
+) {
+    var model by rememberSaveable { mutableStateOf("") }
+    var fault by rememberSaveable { mutableStateOf("") }
+    var measuredVoltage by rememberSaveable { mutableStateOf("") }
+    var solution by rememberSaveable { mutableStateOf("") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.55f)),
+        colors = CardDefaults.cardColors(containerColor = SlateCard)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "📝 Nueva Nota de Reparación (Offline)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = AmberAccent,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(
+                    onClick = onOpenWithPhoto,
+                    modifier = Modifier.testTag("add_tech_note_button")
+                ) {
+                    Icon(Icons.Default.AddAPhoto, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Con foto", color = CyanAccent)
+                }
+            }
+
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it },
+                label = { Text("Modelo / Placa madre *") },
+                placeholder = { Text("Ej. Lenovo IdeaPad 3 / NM-C121") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = AmberAccent,
+                    unfocusedBorderColor = SlateBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_note_model_input")
+            )
+
+            OutlinedTextField(
+                value = fault,
+                onValueChange = { fault = it },
+                label = { Text("Falla presentada *") },
+                placeholder = { Text("Ej. No enciende, consume 0.015A") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = AmberAccent,
+                    unfocusedBorderColor = SlateBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_note_fault_input")
+            )
+
+            OutlinedTextField(
+                value = measuredVoltage,
+                onValueChange = { measuredVoltage = it },
+                label = { Text("Voltaje medido") },
+                placeholder = { Text("Ej. 19V VIN OK · 3.3V ALW = 0V (corto)") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = CyanAccent,
+                    unfocusedBorderColor = SlateBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_note_voltage_input")
+            )
+
+            OutlinedTextField(
+                value = solution,
+                onValueChange = { solution = it },
+                label = { Text("Solución aplicada") },
+                placeholder = { Text("Ej. Se reemplazó PC301 en corto y volvió 3.3V") },
+                minLines = 2,
+                maxLines = 3,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = EmeraldAccent,
+                    unfocusedBorderColor = SlateBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_note_solution_input")
+            )
+
+            Button(
+                onClick = {
+                    onSaveQuickNote(model, fault, measuredVoltage, solution)
+                    model = ""
+                    fault = ""
+                    measuredVoltage = ""
+                    solution = ""
+                },
+                enabled = model.isNotBlank() && (fault.isNotBlank() || solution.isNotBlank()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("quick_note_save_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AmberAccent,
+                    contentColor = SlateBg
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Guardar en Bitácora Offline", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun TechNoteCard(
     note: TechNote,
     onCopyModel: (String) -> Unit,
@@ -574,6 +705,9 @@ private fun TechNoteCard(
     val dateLabel = remember(note.timestamp) {
         SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(note.timestamp))
     }
+    val hasStructuredFields = note.faultDescription.isNotBlank() ||
+        note.measuredVoltage.isNotBlank() ||
+        note.solutionApplied.isNotBlank()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -599,22 +733,55 @@ private fun TechNoteCard(
                     onClick = onDelete,
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Eliminar apunte técnico", tint = CoralError)
+                    Icon(Icons.Default.Delete, contentDescription = "Eliminar nota de reparación", tint = CoralError)
                 }
             }
 
-            Text(
-                text = note.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = CyanAccent,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = note.noteText,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextPrimary
-            )
+            if (hasStructuredFields) {
+                if (note.faultDescription.isNotBlank()) {
+                    Text(
+                        text = "Falla: ${note.faultDescription}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (note.measuredVoltage.isNotBlank()) {
+                    TechMonospaceBadge(
+                        text = "Voltaje: ${note.measuredVoltage}",
+                        accentColor = CyanAccent,
+                        onCopy = { onCopyModel(note.measuredVoltage) }
+                    )
+                }
+                if (note.solutionApplied.isNotBlank()) {
+                    Surface(
+                        color = LabCodeBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "Solución: ${note.solutionApplied}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldAccent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = note.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = CyanAccent,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = note.noteText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextPrimary
+                )
+            }
 
             val photoFile = remember(note.photoPath) {
                 note.photoPath?.let { File(it) }?.takeIf { it.exists() }
@@ -731,13 +898,14 @@ private fun ManualWorkshopCaseDialog(
 @Composable
 private fun TechNoteEditorDialog(
     onDismiss: () -> Unit,
-    onSave: (motherboardModel: String, title: String, noteText: String, photoUri: Uri?) -> Unit,
+    onSave: (motherboardModel: String, faultDescription: String, measuredVoltage: String, solutionApplied: String, photoUri: Uri?) -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     var motherboardModel by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var faultDescription by remember { mutableStateOf("") }
+    var measuredVoltage by remember { mutableStateOf("") }
+    var solutionApplied by remember { mutableStateOf("") }
     var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -774,7 +942,7 @@ private fun TechNoteEditorDialog(
         containerColor = SlateCard,
         titleContentColor = AmberAccent,
         textContentColor = TextPrimary,
-        title = { Text("Nuevo Apunte Técnico") },
+        title = { Text("Nota de Reparación con Foto") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -783,7 +951,7 @@ private fun TechNoteEditorDialog(
                 OutlinedTextField(
                     value = motherboardModel,
                     onValueChange = { motherboardModel = it },
-                    label = { Text("Modelo de Placa Madre *") },
+                    label = { Text("Modelo / Placa Madre *") },
                     placeholder = { Text("Ej. NM-C121, LA-H321P, B450M") },
                     singleLine = true,
                     modifier = Modifier
@@ -791,20 +959,28 @@ private fun TechNoteEditorDialog(
                         .testTag("note_motherboard_input")
                 )
                 OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Título breve (opcional)") },
-                    placeholder = { Text("Ej. Jumper pin 4 EC / Capacitor en corto") },
+                    value = faultDescription,
+                    onValueChange = { faultDescription = it },
+                    label = { Text("Falla *") },
+                    placeholder = { Text("Ej. No da video, corto en entrada") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = noteText,
-                    onValueChange = { noteText = it },
-                    label = { Text("Nota técnica / Mediciones *") },
-                    placeholder = { Text("Voltajes encontrados, impedancia en modo diodo, puente realizado...") },
-                    minLines = 3,
-                    maxLines = 5,
+                    value = measuredVoltage,
+                    onValueChange = { measuredVoltage = it },
+                    label = { Text("Voltaje medido") },
+                    placeholder = { Text("Ej. 19V VIN OK · 3.3V ALW = 0V") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = solutionApplied,
+                    onValueChange = { solutionApplied = it },
+                    label = { Text("Solución aplicada") },
+                    placeholder = { Text("Componente cambiado, puente o reprogramación...") },
+                    minLines = 2,
+                    maxLines = 4,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("note_body_input")
@@ -890,12 +1066,14 @@ private fun TechNoteEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(motherboardModel, title, noteText, selectedPhotoUri) },
-                enabled = motherboardModel.isNotBlank() && noteText.isNotBlank(),
+                onClick = {
+                    onSave(motherboardModel, faultDescription, measuredVoltage, solutionApplied, selectedPhotoUri)
+                },
+                enabled = motherboardModel.isNotBlank() && (faultDescription.isNotBlank() || solutionApplied.isNotBlank()),
                 colors = ButtonDefaults.buttonColors(containerColor = AmberAccent, contentColor = SlateBg),
                 modifier = Modifier.testTag("save_tech_note_button")
             ) {
-                Text("Guardar Apunte", fontWeight = FontWeight.Bold)
+                Text("Guardar Nota", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

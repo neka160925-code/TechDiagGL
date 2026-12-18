@@ -11,6 +11,7 @@ import com.example.BuildConfig
 import com.example.ai.DiagnosticAiRepository
 import com.example.ai.DiagnosticStreamUpdate
 import com.example.data.GitHubReleaseChecker
+import com.example.data.OfflineAcademyData
 import com.example.data.OfflineAcademyPracticeCases
 import com.example.data.WorkshopDataStore
 import com.example.model.AcademyModule
@@ -118,6 +119,12 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
     private val dataStore = WorkshopDataStore(application.applicationContext)
     private val aiRepository = DiagnosticAiRepository()
     private val releaseChecker = GitHubReleaseChecker()
+
+    init {
+        viewModelScope.launch {
+            dataStore.preloadOfflinePracticeCacheIfEmpty(OfflineAcademyData.modules.map { it.id })
+        }
+    }
 
     private val _updateUiState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Hidden)
     val updateUiState: StateFlow<UpdateCheckUiState> = _updateUiState.asStateFlow()
@@ -417,22 +424,35 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
 
     fun saveTechNote(
         motherboardModel: String,
-        title: String,
-        noteText: String,
+        faultDescription: String,
+        measuredVoltage: String,
+        solutionApplied: String,
         photoUri: Uri?
     ) {
-        if (motherboardModel.isBlank() || noteText.isBlank()) return
+        val cleanModel = motherboardModel.trim()
+        val cleanFault = faultDescription.trim()
+        val cleanVoltage = measuredVoltage.trim()
+        val cleanSolution = solutionApplied.trim()
+        if (cleanModel.isBlank() || (cleanFault.isBlank() && cleanSolution.isBlank())) return
         viewModelScope.launch {
             val savedPhotoPath = photoUri?.let { persistTechNotePhoto(it) }
+            val combinedSummary = buildString {
+                if (cleanFault.isNotBlank()) appendLine("Falla: $cleanFault")
+                if (cleanVoltage.isNotBlank()) appendLine("Voltaje medido: $cleanVoltage")
+                if (cleanSolution.isNotBlank()) append("Solución: $cleanSolution")
+            }.trim()
             val note = TechNote(
                 id = UUID.randomUUID().toString(),
-                motherboardModel = motherboardModel.trim(),
-                title = title.trim().ifBlank { "Apunte técnico en mesa" },
-                noteText = noteText.trim(),
+                motherboardModel = cleanModel,
+                title = cleanFault.ifBlank { "Reparación en mesa" },
+                noteText = combinedSummary,
+                faultDescription = cleanFault,
+                measuredVoltage = cleanVoltage,
+                solutionApplied = cleanSolution,
                 photoPath = savedPhotoPath
             )
             dataStore.saveTechNote(note)
-            _workshopFeedback.value = "Apunte técnico guardado en Bitácora."
+            _workshopFeedback.value = "Nota guardada en Bitácora Rápida offline."
         }
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
@@ -58,7 +59,7 @@ fun WorkshopHubScreen(
     onClearHistory: () -> Unit,
     onSaveWorkshopCase: (String, String, String, String, String, String) -> Unit,
     onDeleteWorkshopCase: (String) -> Unit,
-    onSaveTechNote: (motherboardModel: String, title: String, noteText: String, photoUri: Uri?) -> Unit,
+    onSaveTechNote: (motherboardModel: String, faultDescription: String, measuredVoltage: String, solutionApplied: String, photoUri: Uri?) -> Unit,
     onDeleteTechNote: (String) -> Unit,
     onAnalyzePowerWithAi: (String, String, String, String) -> Unit,
     onClearPowerAi: () -> Unit,
@@ -86,6 +87,19 @@ fun WorkshopHubScreen(
                 leadingIcon = { Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = CyanAccent,
+                    selectedLabelColor = SlateBg,
+                    containerColor = SlateCard,
+                    labelColor = TextSecondary
+                )
+            )
+            FilterChip(
+                selected = subMode == 5,
+                onClick = { onSubModeChange(5) },
+                label = { Text("Calculadoras") },
+                leadingIcon = { Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("workshop_calculators_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = EmeraldAccent,
                     selectedLabelColor = SlateBg,
                     containerColor = SlateCard,
                     labelColor = TextSecondary
@@ -166,6 +180,9 @@ fun WorkshopHubScreen(
                     aiLookupState = icAiLookupState,
                     onLookupWithAi = onLookupIcWithAi,
                     onClearAiLookup = onClearIcAiLookup,
+                    onShowToast = onShowToast
+                )
+                5 -> WorkshopCalculatorsScreen(
                     onShowToast = onShowToast
                 )
                 else -> HistoryAndWorkshopScreen(

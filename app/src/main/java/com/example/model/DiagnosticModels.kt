@@ -180,6 +180,9 @@ data class TechNote(
     val motherboardModel: String,
     val title: String,
     val noteText: String,
+    val faultDescription: String = "",
+    val measuredVoltage: String = "",
+    val solutionApplied: String = "",
     val photoPath: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

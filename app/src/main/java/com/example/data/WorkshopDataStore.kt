@@ -102,6 +102,26 @@ class WorkshopDataStore(private val context: Context) {
         }
     }
 
+    /**
+     * Pre-carga la caché local con un caso real por módulo si aún no existe ninguno guardado,
+     * garantizando arranque instantáneo 100% offline y 0 cuota consumida de Gemini.
+     */
+    suspend fun preloadOfflinePracticeCacheIfEmpty(moduleIds: List<String>) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodePracticeCache(prefs[Keys.ACADEMY_PRACTICE_CACHE_JSON].orEmpty()).toMutableMap()
+            var changed = false
+            moduleIds.forEach { modId ->
+                if (!current.containsKey(modId)) {
+                    current[modId] = OfflineAcademyPracticeCases.getLocalCase(modId, 0)
+                    changed = true
+                }
+            }
+            if (changed) {
+                prefs[Keys.ACADEMY_PRACTICE_CACHE_JSON] = encodePracticeCache(current)
+            }
+        }
+    }
+
     suspend fun saveDiagnosticReport(report: DiagnosticReport) {
         context.techDiagDataStore.edit { prefs ->
             val current = decodeHistory(prefs[Keys.HISTORY_JSON].orEmpty()).toMutableList()
@@ -380,6 +400,9 @@ class WorkshopDataStore(private val context: Context) {
                 put("motherboardModel", note.motherboardModel)
                 put("title", note.title)
                 put("noteText", note.noteText)
+                put("faultDescription", note.faultDescription)
+                put("measuredVoltage", note.measuredVoltage)
+                put("solutionApplied", note.solutionApplied)
                 put("photoPath", note.photoPath ?: JSONObject.NULL)
                 put("timestamp", note.timestamp)
             })
@@ -398,6 +421,9 @@ class WorkshopDataStore(private val context: Context) {
                     motherboardModel = obj.optString("motherboardModel"),
                     title = obj.optString("title"),
                     noteText = obj.optString("noteText"),
+                    faultDescription = obj.optString("faultDescription"),
+                    measuredVoltage = obj.optString("measuredVoltage"),
+                    solutionApplied = obj.optString("solutionApplied"),
                     photoPath = obj.optString("photoPath").takeIf { it.isNotBlank() && it != "null" },
                     timestamp = obj.optLong("timestamp")
                 )

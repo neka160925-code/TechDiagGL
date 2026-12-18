@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
@@ -18,7 +19,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +44,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +54,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -66,6 +72,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -239,9 +250,16 @@ private fun SmdMagnifierCameraView(
     var minZoomRatio by remember { mutableFloatStateOf(1f) }
     var maxZoomRatio by remember { mutableFloatStateOf(4f) }
     var filterMode by remember { mutableStateOf(MagnifierFilterMode.NORMAL) }
+    var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var frozenDigitalZoom by remember { mutableFloatStateOf(0f) }
+    var frozenPanOffset by remember { mutableStateOf(Offset.Zero) }
+    val isFrozen = frozenBitmap != null
 
     val filterPaint = remember(filterMode) {
         buildFilterPaint(filterMode)
+    }
+    val composeColorFilter = remember(filterMode) {
+        buildComposeColorFilter(filterMode)
     }
 
     DisposableEffect(lifecycleOwner, previewViewRef) {
@@ -361,27 +379,62 @@ private fun SmdMagnifierCameraView(
                 }
             )
 
-            // Subtle Precision Lab targeting reticle in center
-            Canvas(
-                modifier = Modifier
-                    .size(128.dp)
-                    .align(Alignment.Center)
-            ) {
-                val stroke = 2.dp.toPx()
-                val corner = 18.dp.toPx()
-                val reticleColor = CyanAccent.copy(alpha = 0.72f)
-                // Top-left
-                drawLine(reticleColor, Offset(0f, 0f), Offset(corner, 0f), stroke)
-                drawLine(reticleColor, Offset(0f, 0f), Offset(0f, corner), stroke)
-                // Top-right
-                drawLine(reticleColor, Offset(size.width, 0f), Offset(size.width - corner, 0f), stroke)
-                drawLine(reticleColor, Offset(size.width, 0f), Offset(size.width, corner), stroke)
-                // Bottom-left
-                drawLine(reticleColor, Offset(0f, size.height), Offset(corner, size.height), stroke)
-                drawLine(reticleColor, Offset(0f, size.height), Offset(0f, size.height - corner), stroke)
-                // Bottom-right
-                drawLine(reticleColor, Offset(size.width, size.height), Offset(size.width - corner, size.height), stroke)
-                drawLine(reticleColor, Offset(size.width, size.height), Offset(size.width, size.height - corner), stroke)
+            // Frozen frame overlay (supports live contrast filters, digital zoom, and drag panning)
+            frozenBitmap?.let { snap ->
+                val scaleFactor = 1f + (frozenDigitalZoom * 3f)
+                Image(
+                    bitmap = snap.asImageBitmap(),
+                    contentDescription = "Imagen congelada de la placa SMD",
+                    contentScale = ContentScale.Crop,
+                    colorFilter = composeColorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(SlateBg)
+                        .pointerInput(scaleFactor) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                if (scaleFactor > 1.02f) {
+                                    val maxOffsetX = (size.width * (scaleFactor - 1f)) / 2f
+                                    val maxOffsetY = (size.height * (scaleFactor - 1f)) / 2f
+                                    frozenPanOffset = Offset(
+                                        x = (frozenPanOffset.x + dragAmount.x).coerceIn(-maxOffsetX, maxOffsetX),
+                                        y = (frozenPanOffset.y + dragAmount.y).coerceIn(-maxOffsetY, maxOffsetY)
+                                    )
+                                }
+                            }
+                        }
+                        .graphicsLayer {
+                            scaleX = scaleFactor
+                            scaleY = scaleFactor
+                            translationX = frozenPanOffset.x
+                            translationY = frozenPanOffset.y
+                        }
+                )
+            }
+
+            // Subtle Precision Lab targeting reticle in center (hidden when frozen for clean reading)
+            if (!isFrozen) {
+                Canvas(
+                    modifier = Modifier
+                        .size(128.dp)
+                        .align(Alignment.Center)
+                ) {
+                    val stroke = 2.dp.toPx()
+                    val corner = 18.dp.toPx()
+                    val reticleColor = CyanAccent.copy(alpha = 0.72f)
+                    // Top-left
+                    drawLine(reticleColor, Offset(0f, 0f), Offset(corner, 0f), stroke)
+                    drawLine(reticleColor, Offset(0f, 0f), Offset(0f, corner), stroke)
+                    // Top-right
+                    drawLine(reticleColor, Offset(size.width, 0f), Offset(size.width - corner, 0f), stroke)
+                    drawLine(reticleColor, Offset(size.width, 0f), Offset(size.width, corner), stroke)
+                    // Bottom-left
+                    drawLine(reticleColor, Offset(0f, size.height), Offset(corner, size.height), stroke)
+                    drawLine(reticleColor, Offset(0f, size.height), Offset(0f, size.height - corner), stroke)
+                    // Bottom-right
+                    drawLine(reticleColor, Offset(size.width, size.height), Offset(size.width - corner, size.height), stroke)
+                    drawLine(reticleColor, Offset(size.width, size.height), Offset(size.width, size.height - corner), stroke)
+                }
             }
         }
 
@@ -415,9 +468,9 @@ private fun SmdMagnifierCameraView(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Toca la placa para enfocar matrícula",
+                            text = if (isFrozen) "Foto congelada · Arrastra para mover" else "Toca la placa para enfocar matrícula",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = if (isFrozen) AmberAccent else TextSecondary
                         )
                     }
                 }
@@ -429,13 +482,18 @@ private fun SmdMagnifierCameraView(
                     Surface(
                         color = LabCodeBg,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, LabCodeBorder)
+                        border = BorderStroke(1.dp, if (isFrozen) AmberAccent.copy(alpha = 0.6f) else LabCodeBorder)
                     ) {
+                        val displayZoom = if (isFrozen) 1f + (frozenDigitalZoom * 3f) else currentZoomRatio
                         Text(
-                            text = String.format(Locale.US, "%.1fx", currentZoomRatio),
+                            text = if (isFrozen) {
+                                String.format(Locale.US, "PAUSA %.1fx", displayZoom)
+                            } else {
+                                String.format(Locale.US, "%.1fx", displayZoom)
+                            },
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.labelMedium,
-                            color = EmeraldAccent,
+                            color = if (isFrozen) AmberAccent else EmeraldAccent,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
@@ -492,6 +550,82 @@ private fun SmdMagnifierCameraView(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Primary Quick Actions: Flashlight + Freeze/Resume Frame
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (hasFlash) {
+                                torchEnabled = !torchEnabled
+                            } else {
+                                onShowToast("Este dispositivo no reporta flash trasero disponible.")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (torchEnabled) AmberAccent else SlateBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (torchEnabled) AmberAccent.copy(alpha = 0.16f) else LabCodeBg,
+                            contentColor = if (torchEnabled) AmberAccent else TextPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("magnifier_bottom_torch_button")
+                    ) {
+                        Icon(
+                            imageVector = if (torchEnabled) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
+                            contentDescription = if (torchEnabled) "Apagar linterna" else "Encender linterna",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (torchEnabled) "Linterna ON" else "Linterna",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            if (isFrozen) {
+                                frozenBitmap = null
+                                frozenDigitalZoom = 0f
+                                frozenPanOffset = Offset.Zero
+                            } else {
+                                val captured = previewViewRef?.bitmap
+                                if (captured != null) {
+                                    frozenBitmap = captured
+                                    frozenDigitalZoom = 0f
+                                    frozenPanOffset = Offset.Zero
+                                } else {
+                                    onShowToast("Espera a que la vista previa esté lista para congelar.")
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isFrozen) AmberAccent else EmeraldAccent,
+                            contentColor = SlateBg
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("magnifier_freeze_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isFrozen) Icons.Default.PlayArrow else Icons.Default.Pause,
+                            contentDescription = if (isFrozen) "Reanudar cámara" else "Congelar foto",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isFrozen) "Reanudar" else "Congelar foto",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -532,12 +666,16 @@ private fun SmdMagnifierCameraView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Zoom Óptico / Digital",
+                        text = if (isFrozen) "Zoom Digital (Foto Pausada)" else "Zoom Óptico / Digital",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary
                     )
                     Text(
-                        text = String.format(Locale.US, "%.1fx (Máx %.1fx)", currentZoomRatio, maxZoomRatio),
+                        text = if (isFrozen) {
+                            String.format(Locale.US, "%.1fx (Máx 4.0x)", 1f + (frozenDigitalZoom * 3f))
+                        } else {
+                            String.format(Locale.US, "%.1fx (Máx %.1fx)", currentZoomRatio, maxZoomRatio)
+                        },
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall,
                         color = AmberAccent
@@ -545,15 +683,20 @@ private fun SmdMagnifierCameraView(
                 }
 
                 Slider(
-                    value = linearZoom,
+                    value = if (isFrozen) frozenDigitalZoom else linearZoom,
                     onValueChange = { value ->
-                        linearZoom = value
-                        camera?.cameraControl?.setLinearZoom(value)
+                        if (isFrozen) {
+                            frozenDigitalZoom = value
+                            if (value <= 0.02f) frozenPanOffset = Offset.Zero
+                        } else {
+                            linearZoom = value
+                            camera?.cameraControl?.setLinearZoom(value)
+                        }
                     },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
-                        thumbColor = CyanAccent,
-                        activeTrackColor = CyanAccent,
+                        thumbColor = if (isFrozen) AmberAccent else CyanAccent,
+                        activeTrackColor = if (isFrozen) AmberAccent else CyanAccent,
                         inactiveTrackColor = SlateBorder
                     ),
                     modifier = Modifier
@@ -568,12 +711,18 @@ private fun SmdMagnifierCameraView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val presets = listOf(0f to "1x", 0.35f to "Media", 0.65f to "Macro+", 1f to "Máx")
+                    val activeSliderVal = if (isFrozen) frozenDigitalZoom else linearZoom
                     presets.forEach { (presetLinear, title) ->
                         FilterChip(
-                            selected = kotlin.math.abs(linearZoom - presetLinear) < 0.08f,
+                            selected = kotlin.math.abs(activeSliderVal - presetLinear) < 0.08f,
                             onClick = {
-                                linearZoom = presetLinear
-                                camera?.cameraControl?.setLinearZoom(presetLinear)
+                                if (isFrozen) {
+                                    frozenDigitalZoom = presetLinear
+                                    if (presetLinear == 0f) frozenPanOffset = Offset.Zero
+                                } else {
+                                    linearZoom = presetLinear
+                                    camera?.cameraControl?.setLinearZoom(presetLinear)
+                                }
                             },
                             label = { Text(title, fontFamily = FontFamily.Monospace) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -625,4 +774,38 @@ private fun buildFilterPaint(mode: MagnifierFilterMode): Paint? {
     return Paint().apply {
         colorFilter = ColorMatrixColorFilter(grayscale)
     }
+}
+
+private fun buildComposeColorFilter(mode: MagnifierFilterMode): ColorFilter? {
+    if (mode == MagnifierFilterMode.NORMAL) return null
+    val grayscale = ColorMatrix().apply { setSaturation(0f) }
+    val contrastMatrix = when (mode) {
+        MagnifierFilterMode.HIGH_CONTRAST -> {
+            val c = 2.4f
+            val t = (-0.5f * c + 0.5f) * 255f
+            ColorMatrix(
+                floatArrayOf(
+                    c, 0f, 0f, 0f, t,
+                    0f, c, 0f, 0f, t,
+                    0f, 0f, c, 0f, t,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        }
+        MagnifierFilterMode.INVERTED_ETCH -> {
+            val c = -2.1f
+            val t = (-0.5f * c + 0.5f) * 255f
+            ColorMatrix(
+                floatArrayOf(
+                    c, 0f, 0f, 0f, t,
+                    0f, c, 0f, 0f, t,
+                    0f, 0f, c, 0f, t,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        }
+        MagnifierFilterMode.NORMAL -> ColorMatrix()
+    }
+    grayscale.postConcat(contrastMatrix)
+    return ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(grayscale.array))
 }
