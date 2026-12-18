@@ -1,7 +1,11 @@
 package com.example.data
 
 import com.example.model.AppReleaseInfo
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -16,6 +20,7 @@ class GitHubReleaseChecker {
             "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
         const val RELEASES_WEB_URL =
             "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
+        private const val MAX_REDIRECTS = 6
     }
 
     suspend fun fetchLatestRelease(): AppReleaseInfo = withContext(Dispatchers.IO) {
@@ -84,6 +89,109 @@ class GitHubReleaseChecker {
             )
         } finally {
             connection.disconnect()
+        }
+    }
+
+    suspend fun downloadApkToCache(
+        apkUrl: String,
+        targetFile: File,
+        expectedSizeBytes: Long,
+        onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        var currentUrl = apkUrl
+        var redirects = 0
+        var connection: HttpURLConnection? = null
+
+        try {
+            var activeConn: HttpURLConnection
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                    setRequestProperty("User-Agent", "TechDiagGL-Android")
+                }
+                connection = conn
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 ||
+                    code == 308
+                ) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IllegalStateException("Redirección HTTP $code sin cabecera Location.")
+                    val resolved = URL(URL(currentUrl), location).toString()
+                    conn.disconnect()
+                    connection = null
+                    redirects++
+                    if (redirects > MAX_REDIRECTS) {
+                        throw IllegalStateException("Demasiadas redirecciones al descargar el APK.")
+                    }
+                    currentUrl = resolved
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw IllegalStateException("Error HTTP $code al descargar el APK desde GitHub.")
+                }
+                activeConn = conn
+                break
+            }
+
+            val headerLength = activeConn.contentLengthLong
+            val totalBytes = when {
+                headerLength > 0L -> headerLength
+                expectedSizeBytes > 0L -> expectedSizeBytes
+                else -> -1L
+            }
+
+            targetFile.parentFile?.mkdirs()
+            val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+            if (tempFile.exists()) tempFile.delete()
+            if (targetFile.exists()) targetFile.delete()
+
+            var downloaded = 0L
+            var lastEmitTime = 0L
+            activeConn.inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitTime >= 80L) {
+                            lastEmitTime = now
+                            val ratio = if (totalBytes > 0L) {
+                                (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f)
+                            } else {
+                                0f
+                            }
+                            onProgress(ratio, downloaded, totalBytes)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (downloaded <= 0L) {
+                throw IllegalStateException("El archivo APK descargado está vacío (0 bytes).")
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            val finalTotal = if (totalBytes > 0L) totalBytes else downloaded
+            onProgress(1.0f, downloaded, finalTotal)
+            targetFile
+        } finally {
+            connection?.disconnect()
         }
     }
 

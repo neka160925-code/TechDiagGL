@@ -11,12 +11,15 @@ import com.example.BuildConfig
 import com.example.ai.DiagnosticAiRepository
 import com.example.ai.DiagnosticStreamUpdate
 import com.example.data.GitHubReleaseChecker
+import com.example.data.OfflineAcademyPracticeCases
 import com.example.data.WorkshopDataStore
 import com.example.model.AcademyModule
 import com.example.model.AppReleaseInfo
 import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticReport
 import com.example.model.InterrogationMessage
+import com.example.model.PracticeEvaluationResult
+import com.example.model.SavedPracticeCase
 import com.example.model.TechNote
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
@@ -25,6 +28,7 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,24 +55,39 @@ sealed interface UpdateCheckUiState {
     data object Checking : UpdateCheckUiState
     data class UpToDate(val currentTag: String, val remoteTag: String) : UpdateCheckUiState
     data class UpdateAvailable(val release: AppReleaseInfo, val currentTag: String) : UpdateCheckUiState
+    data class Downloading(
+        val release: AppReleaseInfo,
+        val currentTag: String,
+        val downloadProgress: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateCheckUiState
+    data class ReadyToInstall(
+        val release: AppReleaseInfo,
+        val currentTag: String,
+        val apkPath: String
+    ) : UpdateCheckUiState
     data class Error(val message: String, val currentTag: String) : UpdateCheckUiState
 }
 
 sealed interface AcademyPracticeUiState {
     data object Hidden : AcademyPracticeUiState
-    data class GeneratingCase(val module: AcademyModule, val partialText: String) : AcademyPracticeUiState
-    data class ReadyForAnswer(val module: AcademyModule, val caseText: String) : AcademyPracticeUiState
+    data class GeneratingCase(val module: AcademyModule) : AcademyPracticeUiState
+    data class ReadyForAnswer(
+        val module: AcademyModule,
+        val practiceCase: SavedPracticeCase,
+        val loadedFromCache: Boolean = false
+    ) : AcademyPracticeUiState
     data class Evaluating(
         val module: AcademyModule,
-        val caseText: String,
-        val studentAnswer: String,
-        val partialEval: String
+        val practiceCase: SavedPracticeCase,
+        val studentAnswer: String
     ) : AcademyPracticeUiState
     data class Evaluated(
         val module: AcademyModule,
-        val caseText: String,
+        val practiceCase: SavedPracticeCase,
         val studentAnswer: String,
-        val evaluationText: String
+        val evaluation: PracticeEvaluationResult
     ) : AcademyPracticeUiState
     data class Error(val module: AcademyModule, val message: String) : AcademyPracticeUiState
 }
@@ -103,8 +122,12 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
     private val _updateUiState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Hidden)
     val updateUiState: StateFlow<UpdateCheckUiState> = _updateUiState.asStateFlow()
 
+    private var updateDownloadJob: Job? = null
+
     private val _academyPracticeState = MutableStateFlow<AcademyPracticeUiState>(AcademyPracticeUiState.Hidden)
     val academyPracticeState: StateFlow<AcademyPracticeUiState> = _academyPracticeState.asStateFlow()
+
+    private val localFallbackCaseIndexByModule = mutableMapOf<String, Int>()
 
     private val _customLessonState = MutableStateFlow<CustomLessonUiState>(CustomLessonUiState.Idle)
     val customLessonState: StateFlow<CustomLessonUiState> = _customLessonState.asStateFlow()
@@ -497,6 +520,64 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun downloadAndPrepareUpdate(release: AppReleaseInfo, currentTag: String) {
+        val apkUrl = release.apkDownloadUrl?.takeIf { it.isNotBlank() }
+        if (apkUrl == null) {
+            _updateUiState.value = UpdateCheckUiState.Error(
+                message = "El release ${release.tagName} aún no tiene un archivo .apk directo en assets.",
+                currentTag = currentTag
+            )
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _updateUiState.value = UpdateCheckUiState.Downloading(
+                release = release,
+                currentTag = currentTag,
+                downloadProgress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = release.apkSizeBytes
+            )
+            try {
+                val targetFile = File(getApplication<Application>().cacheDir, "techdiag_update.apk")
+                releaseChecker.downloadApkToCache(
+                    apkUrl = apkUrl,
+                    targetFile = targetFile,
+                    expectedSizeBytes = release.apkSizeBytes,
+                    onProgress = { progress, downloaded, total ->
+                        _updateUiState.value = UpdateCheckUiState.Downloading(
+                            release = release,
+                            currentTag = currentTag,
+                            downloadProgress = progress,
+                            downloadedBytes = downloaded,
+                            totalBytes = total
+                        )
+                    }
+                )
+                _updateUiState.value = UpdateCheckUiState.ReadyToInstall(
+                    release = release,
+                    currentTag = currentTag,
+                    apkPath = targetFile.absolutePath
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error descargando APK desde GitHub Releases", e)
+                _updateUiState.value = UpdateCheckUiState.Error(
+                    message = e.localizedMessage ?: "No se pudo descargar el archivo APK.",
+                    currentTag = currentTag
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload(release: AppReleaseInfo, currentTag: String) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _updateUiState.value = UpdateCheckUiState.UpdateAvailable(release, currentTag)
+    }
+
     fun markVersionInstalled(tag: String) {
         viewModelScope.launch {
             dataStore.setTrackedVersion(tag)
@@ -506,6 +587,8 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissUpdateDialog() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         _updateUiState.value = UpdateCheckUiState.Hidden
     }
 
@@ -568,55 +651,142 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun startAcademyPractice(module: AcademyModule) {
+    fun startAcademyPractice(module: AcademyModule, forceNewWithAi: Boolean = false) {
         viewModelScope.launch {
-            _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module, "")
+            if (!forceNewWithAi) {
+                val cached = dataStore.getCachedPracticeCase(module.id)
+                if (cached != null) {
+                    _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(
+                        module = module,
+                        practiceCase = cached,
+                        loadedFromCache = true
+                    )
+                    return@launch
+                }
+            }
+
+            _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module)
             try {
-                val caseText = aiRepository.generateAcademyPracticeCase(
+                val generated = aiRepository.generateAcademyPracticeCase(
                     module = module,
                     skillLevel = skillLevel.value
-                ) { partial ->
-                    _academyPracticeState.value = AcademyPracticeUiState.GeneratingCase(module, partial)
-                }
-                _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(module, caseText)
+                )
+                dataStore.saveCachedPracticeCase(generated)
+                _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(
+                    module = module,
+                    practiceCase = generated,
+                    loadedFromCache = false
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "Timeout (8s) generando caso de práctica; activando Modo rápido local", e)
+                val localCase = nextLocalPracticeCase(module.id)
+                _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(
+                    module = module,
+                    practiceCase = localCase,
+                    loadedFromCache = false
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Error generando caso de práctica", e)
-                _academyPracticeState.value = AcademyPracticeUiState.Error(
-                    module = module,
-                    message = e.localizedMessage ?: "Error al generar el caso práctico."
-                )
+                if (aiRepository.isTimeoutOrQuotaFailure(e)) {
+                    Log.w(TAG, "Cuota/429 o error transitorio en práctica IA; activando Modo rápido local", e)
+                    val localCase = nextLocalPracticeCase(module.id)
+                    _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(
+                        module = module,
+                        practiceCase = localCase,
+                        loadedFromCache = false
+                    )
+                } else {
+                    Log.e(TAG, "Error generando caso de práctica", e)
+                    _academyPracticeState.value = AcademyPracticeUiState.Error(
+                        module = module,
+                        message = e.localizedMessage ?: "Error al generar el caso práctico."
+                    )
+                }
             }
         }
     }
 
-    fun submitAcademyAnswer(module: AcademyModule, caseText: String, studentAnswer: String) {
+    private fun nextLocalPracticeCase(moduleId: String): SavedPracticeCase {
+        val currentIdx = localFallbackCaseIndexByModule[moduleId] ?: 0
+        val poolSize = OfflineAcademyPracticeCases.getPoolSize(moduleId).coerceAtLeast(1)
+        localFallbackCaseIndexByModule[moduleId] = (currentIdx + 1) % poolSize
+        return OfflineAcademyPracticeCases.getLocalCase(moduleId, currentIdx)
+    }
+
+    fun submitAcademyAnswer(
+        module: AcademyModule,
+        practiceCase: SavedPracticeCase,
+        studentAnswer: String
+    ) {
         val trimmed = studentAnswer.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, caseText, trimmed, "")
-            try {
-                val evalText = aiRepository.evaluateAcademyAnswer(
+            if (practiceCase.isLocalFastMode) {
+                val localEval = OfflineAcademyPracticeCases.evaluateLocally(practiceCase, trimmed)
+                _academyPracticeState.value = AcademyPracticeUiState.Evaluated(
                     module = module,
-                    casePrompt = caseText,
+                    practiceCase = practiceCase,
+                    studentAnswer = trimmed,
+                    evaluation = localEval
+                )
+                if (localEval.verdict.equals("CORRECTO", ignoreCase = true) && !module.id.startsWith("custom_")) {
+                    dataStore.setAcademyModuleCompleted(module.id, true)
+                }
+                return@launch
+            }
+
+            _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, practiceCase, trimmed)
+            try {
+                val eval = aiRepository.evaluateAcademyAnswer(
+                    module = module,
+                    practiceCase = practiceCase,
                     studentAnswer = trimmed,
                     skillLevel = skillLevel.value
-                ) { partial ->
-                    _academyPracticeState.value = AcademyPracticeUiState.Evaluating(module, caseText, trimmed, partial)
+                )
+                _academyPracticeState.value = AcademyPracticeUiState.Evaluated(
+                    module = module,
+                    practiceCase = practiceCase,
+                    studentAnswer = trimmed,
+                    evaluation = eval
+                )
+                if (eval.verdict.equals("CORRECTO", ignoreCase = true) && !module.id.startsWith("custom_")) {
+                    dataStore.setAcademyModuleCompleted(module.id, true)
                 }
-                _academyPracticeState.value = AcademyPracticeUiState.Evaluated(module, caseText, trimmed, evalText)
-                if (evalText.contains("CORRECTO", ignoreCase = true) && !evalText.contains("INCORRECTO", ignoreCase = true)) {
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "Timeout (8s) evaluando práctica; usando evaluación local", e)
+                val localEval = OfflineAcademyPracticeCases.evaluateLocally(practiceCase, trimmed)
+                _academyPracticeState.value = AcademyPracticeUiState.Evaluated(
+                    module = module,
+                    practiceCase = practiceCase,
+                    studentAnswer = trimmed,
+                    evaluation = localEval
+                )
+                if (localEval.verdict.equals("CORRECTO", ignoreCase = true) && !module.id.startsWith("custom_")) {
                     dataStore.setAcademyModuleCompleted(module.id, true)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Error evaluando respuesta de práctica", e)
-                _academyPracticeState.value = AcademyPracticeUiState.Error(
-                    module = module,
-                    message = e.localizedMessage ?: "Error al evaluar tu respuesta."
-                )
+                if (aiRepository.isTimeoutOrQuotaFailure(e)) {
+                    Log.w(TAG, "Error 429/cuota evaluando práctica; usando evaluación local", e)
+                    val localEval = OfflineAcademyPracticeCases.evaluateLocally(practiceCase, trimmed)
+                    _academyPracticeState.value = AcademyPracticeUiState.Evaluated(
+                        module = module,
+                        practiceCase = practiceCase,
+                        studentAnswer = trimmed,
+                        evaluation = localEval
+                    )
+                    if (localEval.verdict.equals("CORRECTO", ignoreCase = true) && !module.id.startsWith("custom_")) {
+                        dataStore.setAcademyModuleCompleted(module.id, true)
+                    }
+                } else {
+                    Log.e(TAG, "Error evaluando respuesta de práctica", e)
+                    _academyPracticeState.value = AcademyPracticeUiState.Error(
+                        module = module,
+                        message = e.localizedMessage ?: "Error al evaluar tu respuesta."
+                    )
+                }
             }
         }
     }

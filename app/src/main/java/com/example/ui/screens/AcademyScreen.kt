@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OfflineAcademyData
 import com.example.model.AcademyModule
+import com.example.model.SavedPracticeCase
 import com.example.model.TechSkillLevel
 import com.example.ui.components.CourseCalloutBox
 import com.example.ui.components.MultimeterBoardSimulatorCard
@@ -102,8 +103,8 @@ fun AcademyScreen(
     practiceState: AcademyPracticeUiState,
     customLessonState: CustomLessonUiState,
     onToggleModuleCompleted: (String, Boolean) -> Unit,
-    onStartPractice: (AcademyModule) -> Unit,
-    onSubmitAnswer: (AcademyModule, String, String) -> Unit,
+    onStartPractice: (AcademyModule, Boolean) -> Unit,
+    onSubmitAnswer: (AcademyModule, SavedPracticeCase, String) -> Unit,
     onDismissPractice: () -> Unit,
     onGenerateCustomLesson: (String) -> Unit,
     onClearCustomLesson: () -> Unit,
@@ -250,7 +251,8 @@ fun AcademyScreen(
                                 sections = emptyList(),
                                 keyRules = emptyList(),
                                 practiceTopicPrompt = "Tema personalizado elegido por el técnico: $topic. Plantea un caso práctico realista en mesa con lecturas de multímetro o fuente de laboratorio sobre este tema."
-                            )
+                            ),
+                            false
                         )
                     }
                 )
@@ -270,7 +272,7 @@ fun AcademyScreen(
                         clipboard.setText(AnnotatedString(value))
                         onShowToast(toast)
                     },
-                    onStartPractice = { onStartPractice(module) }
+                    onStartPractice = { onStartPractice(module, false) }
                 )
             }
         }
@@ -280,7 +282,7 @@ fun AcademyScreen(
         AcademyPracticeDialog(
             state = practiceState,
             onSubmitAnswer = onSubmitAnswer,
-            onRetry = onStartPractice,
+            onRequestNewAiCase = { mod -> onStartPractice(mod, true) },
             onMarkCompleted = { id ->
                 if (!id.startsWith("custom_")) {
                     onToggleModuleCompleted(id, true)
@@ -680,8 +682,8 @@ private fun AcademyModuleCard(
 @Composable
 private fun AcademyPracticeDialog(
     state: AcademyPracticeUiState,
-    onSubmitAnswer: (AcademyModule, String, String) -> Unit,
-    onRetry: (AcademyModule) -> Unit,
+    onSubmitAnswer: (AcademyModule, SavedPracticeCase, String) -> Unit,
+    onRequestNewAiCase: (AcademyModule) -> Unit,
     onMarkCompleted: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -702,7 +704,52 @@ private fun AcademyPracticeDialog(
         titleContentColor = CyanAccent,
         textContentColor = TextPrimary,
         title = {
-            Text("🧪 Práctica ${activeModule.code}: ${activeModule.title}")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("🧪 Práctica ${activeModule.code}: ${activeModule.title}")
+                val isLocalFast = when (state) {
+                    is AcademyPracticeUiState.ReadyForAnswer -> state.practiceCase.isLocalFastMode
+                    is AcademyPracticeUiState.Evaluated -> state.practiceCase.isLocalFastMode || state.evaluation.isLocalFastMode
+                    else -> false
+                }
+                val isFromCache = state is AcademyPracticeUiState.ReadyForAnswer && state.loadedFromCache
+                if (isLocalFast || isFromCache) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isLocalFast) {
+                            Surface(
+                                color = AmberAccent.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("local_fast_mode_badge")
+                            ) {
+                                Text(
+                                    text = "Modo rápido local",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AmberAccent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else if (isFromCache) {
+                            Surface(
+                                color = EmeraldAccent.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = "Caché instantánea",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = EmeraldAccent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         },
         text = {
             Column(
@@ -713,29 +760,103 @@ private fun AcademyPracticeDialog(
                     is AcademyPracticeUiState.GeneratingCase -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = CyanAccent, strokeWidth = 2.dp)
-                            Text("Simulando falla real en mesa...", style = MaterialTheme.typography.labelMedium, color = CyanAccent)
-                        }
-                        if (state.partialText.isNotBlank()) {
-                            Text(state.partialText, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                            Text(
+                                text = "Simulando falla rápida con Flash-Lite (máx. 8s)...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyanAccent
+                            )
                         }
                     }
 
                     is AcademyPracticeUiState.ReadyForAnswer -> {
+                        val practiceCase = state.practiceCase
                         Surface(
                             color = SlateBg,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, SlateBorder)
                         ) {
-                            Text(
-                                text = state.caseText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = formatTechnicalAnnotatedString(practiceCase.equipmentAndSymptom),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (practiceCase.measurements.isNotEmpty()) {
+                                    Surface(
+                                        color = LabCodeBg,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, LabCodeBorder)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "📏 Mediciones en mesa:",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = CyanAccent
+                                            )
+                                            practiceCase.measurements.forEach { measurement ->
+                                                Text(
+                                                    text = formatTechnicalAnnotatedString("• $measurement"),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = formatTechnicalAnnotatedString("❓ ${practiceCase.question}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldAccent,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    answerText = ""
+                                    onRequestNewAiCase(activeModule)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("new_ai_practice_case_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Generar nuevo caso con IA",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Nuevo caso con IA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
                         OutlinedTextField(
                             value = answerText,
                             onValueChange = { answerText = it },
@@ -749,35 +870,64 @@ private fun AcademyPracticeDialog(
                                 focusedTextColor = TextPrimary,
                                 unfocusedTextColor = TextPrimary
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("practice_answer_input")
                         )
                     }
 
                     is AcademyPracticeUiState.Evaluating -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = EmeraldAccent, strokeWidth = 2.dp)
                             Text("Evaluando tu diagnóstico técnico...", style = MaterialTheme.typography.labelMedium, color = EmeraldAccent)
                         }
-                        if (state.partialEval.isNotBlank()) {
-                            Text(state.partialEval, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                        }
                     }
 
                     is AcademyPracticeUiState.Evaluated -> {
+                        val eval = state.evaluation
+                        val verdictColor = when {
+                            eval.verdict.equals("CORRECTO", ignoreCase = true) -> EmeraldAccent
+                            eval.verdict.equals("PARCIAL", ignoreCase = true) -> AmberAccent
+                            else -> CoralError
+                        }
                         Surface(
                             color = SlateBg,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.5f))
+                            border = BorderStroke(1.dp, verdictColor.copy(alpha = 0.55f))
                         ) {
-                            Text(
-                                text = state.evaluationText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TechMonospaceBadge(
+                                    text = "VEREDICTO: ${eval.verdict}",
+                                    accentColor = verdictColor,
+                                    showCopyIcon = false
+                                )
+                                if (eval.summary.isNotBlank()) {
+                                    Text(
+                                        text = formatTechnicalAnnotatedString(eval.summary),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary
+                                    )
+                                }
+                                HorizontalDivider(color = SlateBorder)
+                                Text(
+                                    text = "🔧 Resolución técnica:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = formatTechnicalAnnotatedString(eval.resolution),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                            }
                         }
                         if (!activeModule.id.startsWith("custom_")) {
                             OutlinedButton(
@@ -798,7 +948,7 @@ private fun AcademyPracticeDialog(
                             color = CoralError
                         )
                         OutlinedButton(
-                            onClick = { onRetry(activeModule) },
+                            onClick = { onRequestNewAiCase(activeModule) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Reintentar caso", color = CyanAccent)
@@ -813,20 +963,22 @@ private fun AcademyPracticeDialog(
             if (state is AcademyPracticeUiState.ReadyForAnswer) {
                 Button(
                     onClick = {
-                        onSubmitAnswer(activeModule, state.caseText, answerText)
+                        onSubmitAnswer(activeModule, state.practiceCase, answerText)
                         answerText = ""
                     },
                     enabled = answerText.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent, contentColor = SlateBg)
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent, contentColor = SlateBg),
+                    modifier = Modifier.testTag("submit_practice_answer_button")
                 ) {
                     Text("Evaluar respuesta")
                 }
             } else if (state is AcademyPracticeUiState.Evaluated) {
                 Button(
-                    onClick = { onRetry(activeModule) },
-                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = SlateBg)
+                    onClick = { onRequestNewAiCase(activeModule) },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = SlateBg),
+                    modifier = Modifier.testTag("new_ai_practice_case_confirm_button")
                 ) {
-                    Text("Otro caso")
+                    Text("Nuevo caso con IA")
                 }
             }
         },

@@ -221,3 +221,39 @@ data class IcComponentEntry(
     val replacementNotes: String
 )
 
+data class SavedPracticeCase(
+    val moduleId: String,
+    val equipmentAndSymptom: String,
+    val measurements: List<String>,
+    val question: String,
+    val referenceSolution: String,
+    val expectedKeywords: List<String> = emptyList(),
+    val isLocalFastMode: Boolean = false,
+    val generatedAt: Long = System.currentTimeMillis()
+) {
+    fun toFormattedPromptText(): String = buildString {
+        appendLine("🖥️ Caso: $equipmentAndSymptom")
+        appendLine()
+        appendLine("📏 Mediciones en mesa:")
+        measurements.forEach { m -> appendLine("• $m") }
+        appendLine()
+        append("❓ Pregunta: $question")
+    }.trim()
+}
+
+data class PracticeEvaluationResult(
+    val verdict: String,
+    val summary: String,
+    val resolution: String,
+    val isLocalFastMode: Boolean = false
+) {
+    fun toFormattedText(): String = buildString {
+        appendLine("Veredicto: $verdict")
+        appendLine()
+        appendLine(summary)
+        appendLine()
+        append("🔧 Resolución técnica:\n$resolution")
+    }.trim()
+}
+
+

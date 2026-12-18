@@ -7,6 +7,8 @@ import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.InterrogationMessage
+import com.example.model.PracticeEvaluationResult
+import com.example.model.SavedPracticeCase
 import com.example.model.ScannedDeviceInfo
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
@@ -32,8 +34,9 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "DiagnosticAiRepo"
-private const val PRIMARY_TIMEOUT_MS = 28_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val GEMINI_REQUEST_TIMEOUT_MS = 8_000L
+private const val PRIMARY_TIMEOUT_MS = GEMINI_REQUEST_TIMEOUT_MS
+private const val FALLBACK_TIMEOUT_MS = GEMINI_REQUEST_TIMEOUT_MS
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -237,22 +240,85 @@ REGLAS:
         )
     }
 
+    private val practiceCaseSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "equipo" to Schema.string(description = "Equipo y síntoma inicial en máximo 25 palabras"),
+                "mediciones" to Schema.array(
+                    items = Schema.string(),
+                    description = "Exactamente 3 lecturas numéricas reales de multímetro o fuente"
+                ),
+                "pregunta" to Schema.string(description = "Pregunta técnica corta para el alumno sin revelar la respuesta"),
+                "solucionReferencia" to Schema.string(description = "Solución técnica breve en 1-2 frases para evaluación")
+            )
+        )
+    }
+
+    private val practiceEvalSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "veredicto" to Schema.enumeration(
+                    values = listOf("CORRECTO", "PARCIAL", "INCORRECTO"),
+                    description = "Resultado técnico de la evaluación"
+                ),
+                "resumen" to Schema.string(description = "Qué acertó o le faltó al alumno en 1-2 frases"),
+                "resolucion" to Schema.string(description = "Resolución técnica concisa paso a paso")
+            )
+        )
+    }
+
+    private val fastPracticeCaseModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = practiceCaseSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            systemInstruction = content {
+                text("Instructor de reparación de laptops en español. Devuelve JSON ultra conciso (máximo 150 palabras totales) con mediciones reales de multímetro/fuente.")
+            }
+        )
+    }
+
+    private val fastPracticeEvalModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = practiceEvalSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            systemInstruction = content {
+                text("Evaluador técnico de electrónica en español. Responde en JSON ultra conciso (máximo 150 palabras totales).")
+            }
+        )
+    }
+
     private val primaryAcademyModel by lazy {
         buildModel(
-            modelName = "gemini-4-hydrogen",
-            thinkingLevel = ThinkingLevel.LOW,
-            systemText = "Eres instructor sénior de electrónica de placas madre en español. Plantea casos prácticos realistas con mediciones numéricas de multímetro/fuente de laboratorio y evalúa respuestas técnicas de manera didáctica.",
+            modelName = "gemini-3.5-flash-lite",
+            thinkingLevel = ThinkingLevel.MINIMAL,
+            systemText = "Eres instructor sénior de electrónica de placas madre en español. Explica con precisión, mediciones numéricas de multímetro/fuente y concisión.",
             enableGoogleSearch = false
         )
     }
 
     private val fallbackAcademyModel by lazy {
-        buildModel(
-            modelName = "gemini-3.5-flash-lite",
-            thinkingLevel = ThinkingLevel.MINIMAL,
-            systemText = "Eres instructor sénior de electrónica de placas madre en español. Plantea casos prácticos realistas con mediciones numéricas de multímetro/fuente de laboratorio y evalúa respuestas técnicas de manera didáctica.",
-            enableGoogleSearch = false
-        )
+        primaryAcademyModel
+    }
+
+    fun isTimeoutOrQuotaFailure(e: Exception): Boolean {
+        if (e is TimeoutCancellationException || e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        return isTransientAiFailure(e)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -526,14 +592,14 @@ REGLAS:
         }
         val models = listOf(primaryLabelModel, fallbackLabelModel)
         val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", GEMINI_REQUEST_TIMEOUT_MS) { m ->
                 val buf = StringBuilder()
                 m.generateContentStream(prompt).collect { chunk ->
                     buf.append(chunk.text.orEmpty())
                 }
                 buf.toString()
             },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", GEMINI_REQUEST_TIMEOUT_MS) { m ->
                 val buf = StringBuilder()
                 m.generateContentStream(prompt).collect { chunk ->
                     buf.append(chunk.text.orEmpty())
@@ -552,103 +618,97 @@ REGLAS:
 
     suspend fun generateAcademyPracticeCase(
         module: AcademyModule,
-        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
-        onChunkText: (String) -> Unit
-    ): String {
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE
+    ): SavedPracticeCase {
+        val levelShort = if (skillLevel == TechSkillLevel.APPRENTICE) {
+            "Nivel Aprendiz (claro y guiado)."
+        } else {
+            "Nivel Experto (rieles, señales #, diodo)."
+        }
         val prompt = """
-${skillLevelDirective(skillLevel)}
-
-Genera un CASO DE TALLER PRÁCTICO para entrenar al estudiante sobre el ${module.code}: ${module.title}.
-${module.practiceTopicPrompt}
-
-Incluye:
-1. Equipo y síntoma inicial en mesa.
-2. 3 o 4 lecturas exactas reales tomadas con multímetro o fuente de laboratorio (voltajes, caídas en modo diodo, resistencia o mA).
-3. Pregunta final concreta para el alumno: ¿Qué etapa o componente está fallando, por qué y qué prueba final harías antes de reemplazar?
-NO reveles todavía la solución final; espera la respuesta del estudiante.
+$levelShort
+Módulo ${module.code}: ${module.title}.
+Contexto: ${module.practiceTopicPrompt}
+Reglas estrictas:
+- Responde SOLO el JSON del esquema, MÁXIMO 150 palabras en total.
+- Incluye 3 mediciones numéricas reales en "mediciones".
+- NO reveles la solución dentro de "equipo", "mediciones" ni "pregunta".
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
+        val jsonStr = withTimeout(GEMINI_REQUEST_TIMEOUT_MS) {
+            val buf = StringBuilder()
+            fastPracticeCaseModel.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
             }
+            buf.toString()
+        }
+        if (jsonStr.isBlank()) throw IllegalStateException("No se pudo generar el caso de práctica.")
+
+        val json = JSONObject(jsonStr)
+        val equipment = json.optString("equipo").trim()
+        val measArray = json.optJSONArray("mediciones")
+        val measurements = buildList {
+            if (measArray != null) {
+                for (i in 0 until measArray.length()) {
+                    val item = measArray.optString(i).trim()
+                    if (item.isNotBlank()) add(item)
+                }
+            }
+        }
+        val question = json.optString("pregunta").trim()
+        val referenceSolution = json.optString("solucionReferencia").trim()
+
+        if (equipment.isBlank() || question.isBlank()) {
+            throw IllegalStateException("El JSON del caso de práctica llegó incompleto.")
+        }
+
+        return SavedPracticeCase(
+            moduleId = module.id,
+            equipmentAndSymptom = equipment,
+            measurements = measurements,
+            question = question,
+            referenceSolution = referenceSolution,
+            isLocalFastMode = false,
+            generatedAt = System.currentTimeMillis()
         )
-        val (_, result) = executeModelPipeline(attempts, models)
-        if (result.isBlank()) throw IllegalStateException("No se pudo generar el caso de práctica.")
-        return result
     }
 
     suspend fun evaluateAcademyAnswer(
         module: AcademyModule,
-        casePrompt: String,
+        practiceCase: SavedPracticeCase,
         studentAnswer: String,
-        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
-        onChunkText: (String) -> Unit
-    ): String {
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE
+    ): PracticeEvaluationResult {
+        val levelShort = if (skillLevel == TechSkillLevel.APPRENTICE) "Modo Aprendiz." else "Modo Experto."
         val prompt = """
-${skillLevelDirective(skillLevel)}
+$levelShort Módulo ${module.code}: ${module.title}.
+Caso: ${practiceCase.toFormattedPromptText()}
+Referencia interna: ${practiceCase.referenceSolution.ifBlank { "Evalúa según mediciones" }}
+Respuesta del alumno: $studentAnswer
 
-Módulo evaluado: ${module.code} - ${module.title}
-Caso planteado al alumno:
-$casePrompt
-
-Respuesta del alumno:
-$studentAnswer
-
-Evalúa técnicamente su respuesta:
-- Indica claramente al inicio si su diagnóstico es CORRECTO, PARCIAL o INCORRECTO.
-- Explica qué acertó y qué omitió o confundió respecto a las mediciones entregadas.
-- Entrega la resolución técnica completa paso a paso para reforzar el aprendizaje en mesa.
+Responde SOLO el JSON del esquema en MÁXIMO 150 palabras totales.
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
+        val jsonStr = withTimeout(GEMINI_REQUEST_TIMEOUT_MS) {
+            val buf = StringBuilder()
+            fastPracticeEvalModel.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
             }
+            buf.toString()
+        }
+        if (jsonStr.isBlank()) throw IllegalStateException("No se pudo evaluar la respuesta.")
+
+        val json = JSONObject(jsonStr)
+        val verdict = json.optString("veredicto").trim().ifBlank { "PARCIAL" }
+        val summary = json.optString("resumen").trim()
+        val resolution = json.optString("resolucion").trim().ifBlank { practiceCase.referenceSolution }
+
+        return PracticeEvaluationResult(
+            verdict = verdict,
+            summary = summary,
+            resolution = resolution,
+            isLocalFastMode = false
         )
-        val (_, result) = executeModelPipeline(attempts, models)
-        if (result.isBlank()) throw IllegalStateException("No se pudo evaluar la respuesta.")
-        return result
     }
 
     suspend fun generateCustomAcademyLesson(
@@ -659,42 +719,27 @@ Evalúa técnicamente su respuesta:
         val prompt = """
 ${skillLevelDirective(skillLevel)}
 
-Genera una CLASE PERSONALIZADA DE TALLER sobre el siguiente tema o componente solicitado por el técnico:
+Genera una CLASE PERSONALIZADA DE TALLER concisa (máximo 150 palabras) sobre:
 "$topic"
 
-Estructura la lección en español claro y didáctico con estos 4 apartados:
-1. 🎯 Explicación Práctica en Taller: Qué es, cómo funciona dentro de una PC/laptop y fallas típicas reales.
-2. 📏 Mediciones Clave con Multímetro / Fuente: Valores normales en voltaje DC, modo diodo, ohmios y consumo en mA, además de cómo identificar un corto o daño.
-3. 🛠️ Precauciones y Pasos de Reemplazo / Reparación: Herramientas, temperatura o protocolos seguros en mesa.
-4. 🧪 Mini Caso de Prueba: Plantea un escenario corto con 3 mediciones reales para que el técnico practique lo aprendido (sin revelar la respuesta al final).
+Usa estos 4 puntos breves:
+1. 🎯 Función y falla típica.
+2. 📏 Mediciones clave (V DC / Modo Diodo).
+3. 🛠️ Precaución de reemplazo.
+4. 🧪 Mini reto con 2 mediciones (sin revelar respuesta).
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
+        val result = withTimeout(GEMINI_REQUEST_TIMEOUT_MS) {
+            val buf = StringBuilder()
+            primaryAcademyModel.generateContentStream(prompt).collect { chunk ->
+                val d = chunk.text
+                if (!d.isNullOrEmpty()) {
+                    buf.append(d)
+                    onChunkText(buf.toString())
                 }
-                buf.toString()
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
             }
-        )
-        val (_, result) = executeModelPipeline(attempts, models)
+            buf.toString()
+        }
         if (result.isBlank()) throw IllegalStateException("No se pudo generar la clase personalizada.")
         return result
     }
@@ -722,20 +767,9 @@ Responde en español con este formato concreto:
 3. ⚠️ Precauciones antes de inyectar corriente o cambiar componentes.
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val models = listOf(primaryAcademyModel)
         val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", GEMINI_REQUEST_TIMEOUT_MS) { m ->
                 val buf = StringBuilder()
                 m.generateContentStream(prompt).collect { chunk ->
                     val d = chunk.text
@@ -769,20 +803,9 @@ Entrega en español una ficha técnica práctica y honesta (si la matrícula es 
 3. 🔁 Reemplazos compatibles comunes en placas de deshuese y advertencias de compatibilidad (ej. voltaje Gate, canal P vs N, 1.8V vs 3.3V).
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel, fallbackAcademyModel)
+        val models = listOf(primaryAcademyModel)
         val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", 25_000L) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", 35_000L) { m ->
+            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", GEMINI_REQUEST_TIMEOUT_MS) { m ->
                 val buf = StringBuilder()
                 m.generateContentStream(prompt).collect { chunk ->
                     val d = chunk.text

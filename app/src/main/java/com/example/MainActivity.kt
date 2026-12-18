@@ -1,12 +1,19 @@
 package com.example
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,9 +36,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -62,7 +70,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +81,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +91,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.GitHubReleaseChecker
@@ -112,7 +124,7 @@ private enum class MainTab(
     val icon: ImageVector,
     val testTag: String
 ) {
-    DIAGNOSTIC("Diagnóstico", Icons.Default.Science, "tab_diagnostic"),
+    DIAGNOSTIC("Test", Icons.Default.Science, "tab_diagnostic"),
     ENCYCLOPEDIA("Códigos", Icons.Default.Memory, "tab_encyclopedia"),
     MANUAL("Manual", Icons.Default.MenuBook, "tab_manual"),
     ACADEMY("Curso", Icons.Default.School, "tab_academy"),
@@ -305,6 +317,8 @@ fun TechDiagApp(
                             label = {
                                 Text(
                                     text = tab.label,
+                                    fontSize = 11.sp,
+                                    softWrap = false,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -455,14 +469,11 @@ fun TechDiagApp(
         GitHubUpdateDialog(
             state = updateUiState,
             onDismiss = viewModel::dismissUpdateDialog,
-            onOpenBrowser = { url ->
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }.onFailure {
-                    showToast("No se pudo abrir el navegador")
-                }
-            },
-            onMarkInstalled = viewModel::markVersionInstalled
+            onStartDirectDownload = viewModel::downloadAndPrepareUpdate,
+            onCancelDownload = viewModel::cancelUpdateDownload,
+            onRetryCheck = viewModel::checkForUpdates,
+            onMarkInstalled = viewModel::markVersionInstalled,
+            onShowToast = showToast
         )
     }
 }
@@ -471,11 +482,47 @@ fun TechDiagApp(
 private fun GitHubUpdateDialog(
     state: UpdateCheckUiState,
     onDismiss: () -> Unit,
-    onOpenBrowser: (String) -> Unit,
-    onMarkInstalled: (String) -> Unit
+    onStartDirectDownload: (com.example.model.AppReleaseInfo, String) -> Unit,
+    onCancelDownload: (com.example.model.AppReleaseInfo, String) -> Unit,
+    onRetryCheck: () -> Unit,
+    onMarkInstalled: (String) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var pendingPermissionInstallPath by remember { mutableStateOf<String?>(null) }
+
+    // Dispara la instalación automáticamente apenas termina la descarga al 100%
+    LaunchedEffect(state) {
+        if (state is UpdateCheckUiState.ReadyToInstall) {
+            val launchedSettings = launchApkInstaller(context, File(state.apkPath), onShowToast)
+            if (launchedSettings) {
+                pendingPermissionInstallPath = state.apkPath
+            }
+        }
+    }
+
+    // Si el usuario fue a Ajustes a conceder "Instalar apps desconocidas", reintenta automáticamente al volver
+    DisposableEffect(lifecycleOwner, pendingPermissionInstallPath) {
+        val observer = LifecycleEventObserver { _, event ->
+            val path = pendingPermissionInstallPath
+            if (event == Lifecycle.Event.ON_RESUME && path != null) {
+                val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                    context.packageManager.canRequestPackageInstalls()
+                if (canInstall) {
+                    pendingPermissionInstallPath = null
+                    launchApkInstaller(context, File(path), onShowToast)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (state !is UpdateCheckUiState.Downloading) onDismiss()
+        },
         containerColor = SlateCard,
         titleContentColor = TextPrimary,
         textContentColor = TextPrimary,
@@ -570,38 +617,146 @@ private fun GitHubUpdateDialog(
                             color = TextPrimary
                         )
 
-                        val targetUrl = release.apkDownloadUrl ?: release.releasePageUrl
-                        Button(
-                            onClick = { onOpenBrowser(targetUrl) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CyanAccent,
-                                contentColor = SlateBg
-                            )
-                        ) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Abrir descarga en navegador", fontWeight = FontWeight.Bold)
-                        }
-
                         if (release.apkDownloadUrl != null) {
-                            OutlinedButton(
-                                onClick = { onOpenBrowser(release.releasePageUrl) },
-                                modifier = Modifier.fillMaxWidth(),
-                                border = BorderStroke(1.dp, SlateBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                            Button(
+                                onClick = { onStartDirectDownload(release, state.currentTag) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("update_now_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldAccent,
+                                    contentColor = SlateBg
+                                )
                             ) {
-                                Text("Ver notas en GitHub Releases")
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Actualizar Ahora", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Surface(
+                                color = AmberAccent.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "El release ${release.tagName} todavía no incluye un archivo .apk en assets para descarga directa.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AmberAccent,
+                                    modifier = Modifier.padding(10.dp)
+                                )
                             }
                         }
 
                         OutlinedButton(
                             onClick = { onMarkInstalled(release.tagName) },
                             modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent)
+                        ) {
+                            Text("Marcar ${release.tagName} como instalada")
+                        }
+                    }
+                }
+
+                is UpdateCheckUiState.Downloading -> {
+                    val pct = (state.downloadProgress * 100).toInt().coerceIn(0, 100)
+                    val downloadedMb = state.downloadedBytes / (1024.0 * 1024.0)
+                    val totalText = if (state.totalBytes > 0L) {
+                        String.format("%.1f / %.1f MB", downloadedMb, state.totalBytes / (1024.0 * 1024.0))
+                    } else {
+                        String.format("%.1f MB descargados", downloadedMb)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Descargando ${state.release.tagName} dentro de la app...",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CyanAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        LinearProgressIndicator(
+                            progress = { state.downloadProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .testTag("update_download_progress"),
+                            color = EmeraldAccent,
+                            trackColor = SlateBg
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = totalText,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "$pct%",
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onCancelDownload(state.release, state.currentTag) },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, CoralError.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralError)
+                        ) {
+                            Text("Cancelar descarga")
+                        }
+                    }
+                }
+
+                is UpdateCheckUiState.ReadyToInstall -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldAccent)
+                            Text(
+                                text = "APK ${state.release.tagName} descargado (100%)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EmeraldAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Si el instalador de Android no abrió automáticamente o acabas de conceder el permiso de instalación, pulsa abajo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Button(
+                            onClick = {
+                                val openedSettings = launchApkInstaller(context, File(state.apkPath), onShowToast)
+                                if (openedSettings) {
+                                    pendingPermissionInstallPath = state.apkPath
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("install_downloaded_apk_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanAccent,
+                                contentColor = SlateBg
+                            )
+                        ) {
+                            Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Instalar APK ahora", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { onMarkInstalled(state.release.tagName) },
+                            modifier = Modifier.fillMaxWidth(),
                             border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.6f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldAccent)
                         ) {
-                            Text("Marcar ${release.tagName} como instalada")
+                            Text("Marcar ${state.release.tagName} como instalada")
                         }
                     }
                 }
@@ -614,7 +769,7 @@ private fun GitHubUpdateDialog(
                         ) {
                             Icon(Icons.Default.Warning, contentDescription = null, tint = CoralError)
                             Text(
-                                text = "Error al verificar",
+                                text = "Error de actualización",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = CoralError
                             )
@@ -629,26 +784,74 @@ private fun GitHubUpdateDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
-                        OutlinedButton(
-                            onClick = { onOpenBrowser(GitHubReleaseChecker.RELEASES_WEB_URL) },
+                        Button(
+                            onClick = onRetryCheck,
                             modifier = Modifier.fillMaxWidth(),
-                            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanAccent,
+                                contentColor = SlateBg
+                            )
                         ) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Abrir Releases en navegador")
+                            Text("Reintentar comprobación", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            if (state !is UpdateCheckUiState.Checking) {
+            if (state !is UpdateCheckUiState.Checking && state !is UpdateCheckUiState.Downloading) {
                 TextButton(onClick = onDismiss) {
                     Text("Cerrar", color = AmberAccent)
                 }
             }
         }
     )
+}
+
+/**
+ * Devuelve true si abrió Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES para pedir permiso de instalación.
+ */
+private fun launchApkInstaller(
+    context: Context,
+    apkFile: File,
+    onShowToast: (String) -> Unit
+): Boolean {
+    if (!apkFile.exists()) {
+        onShowToast("No se encontró el archivo APK descargado en caché.")
+        return false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        !context.packageManager.canRequestPackageInstalls()
+    ) {
+        return runCatching {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(settingsIntent)
+            onShowToast("Activa 'Permitir desde esta fuente' y vuelve para instalar.")
+            true
+        }.getOrElse {
+            onShowToast("No se pudo abrir la configuración de permisos de instalación.")
+            false
+        }
+    }
+
+    runCatching {
+        val uriFileProvider = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uriFileProvider, "application/vnd.android.package-archive")
+            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(installIntent)
+    }.onFailure { err ->
+        onShowToast("No se pudo abrir el instalador: ${err.localizedMessage ?: "error de FileProvider"}")
+    }
+    return false
 }

@@ -10,6 +10,7 @@ import com.example.BuildConfig
 import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
+import com.example.model.SavedPracticeCase
 import com.example.model.TechNote
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
@@ -34,6 +35,7 @@ class WorkshopDataStore(private val context: Context) {
         val ACADEMY_MODULES_JSON = stringPreferencesKey("academy_completed_modules_json")
         val TECH_NOTES_JSON = stringPreferencesKey("workshop_tech_notes_json")
         val SKILL_LEVEL_KEY = stringPreferencesKey("tech_skill_level")
+        val ACADEMY_PRACTICE_CACHE_JSON = stringPreferencesKey("academy_practice_cache_json")
     }
 
     val historyFlow: Flow<List<DiagnosticReport>> = context.techDiagDataStore.data.map { prefs ->
@@ -84,6 +86,19 @@ class WorkshopDataStore(private val context: Context) {
             val arr = JSONArray()
             current.forEach { arr.put(it) }
             prefs[Keys.ACADEMY_MODULES_JSON] = arr.toString()
+        }
+    }
+
+    suspend fun getCachedPracticeCase(moduleId: String): SavedPracticeCase? {
+        val raw = context.techDiagDataStore.data.first()[Keys.ACADEMY_PRACTICE_CACHE_JSON].orEmpty()
+        return decodePracticeCache(raw)[moduleId]
+    }
+
+    suspend fun saveCachedPracticeCase(practiceCase: SavedPracticeCase) {
+        context.techDiagDataStore.edit { prefs ->
+            val current = decodePracticeCache(prefs[Keys.ACADEMY_PRACTICE_CACHE_JSON].orEmpty()).toMutableMap()
+            current[practiceCase.moduleId] = practiceCase
+            prefs[Keys.ACADEMY_PRACTICE_CACHE_JSON] = encodePracticeCache(current)
         }
     }
 
@@ -388,5 +403,57 @@ class WorkshopDataStore(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodePracticeCache(map: Map<String, SavedPracticeCase>): String {
+        val root = JSONObject()
+        map.forEach { (moduleId, item) ->
+            root.put(
+                moduleId,
+                JSONObject().apply {
+                    put("moduleId", item.moduleId)
+                    put("equipmentAndSymptom", item.equipmentAndSymptom)
+                    put("measurements", JSONArray().apply { item.measurements.forEach { put(it) } })
+                    put("question", item.question)
+                    put("referenceSolution", item.referenceSolution)
+                    put("expectedKeywords", JSONArray().apply { item.expectedKeywords.forEach { put(it) } })
+                    put("isLocalFastMode", item.isLocalFastMode)
+                    put("generatedAt", item.generatedAt)
+                }
+            )
+        }
+        return root.toString()
+    }
+
+    private fun decodePracticeCache(raw: String): Map<String, SavedPracticeCase> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = mutableMapOf<String, SavedPracticeCase>()
+            root.keys().forEach { key ->
+                val obj = root.optJSONObject(key) ?: return@forEach
+                val measArr = obj.optJSONArray("measurements") ?: JSONArray()
+                val measurements = (0 until measArr.length())
+                    .mapNotNull { measArr.optString(it).takeIf { s -> s.isNotBlank() } }
+                val kwArr = obj.optJSONArray("expectedKeywords") ?: JSONArray()
+                val keywords = (0 until kwArr.length())
+                    .mapNotNull { kwArr.optString(it).takeIf { s -> s.isNotBlank() } }
+                val symptom = obj.optString("equipmentAndSymptom").trim()
+                val question = obj.optString("question").trim()
+                if (symptom.isNotBlank() && question.isNotBlank()) {
+                    result[key] = SavedPracticeCase(
+                        moduleId = obj.optString("moduleId", key),
+                        equipmentAndSymptom = symptom,
+                        measurements = measurements,
+                        question = question,
+                        referenceSolution = obj.optString("referenceSolution").trim(),
+                        expectedKeywords = keywords,
+                        isLocalFastMode = obj.optBoolean("isLocalFastMode", false),
+                        generatedAt = obj.optLong("generatedAt", 0L)
+                    )
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
     }
 }
