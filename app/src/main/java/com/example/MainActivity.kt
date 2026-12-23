@@ -414,10 +414,13 @@ fun TechDiagApp(
 
                 MainTab.ACADEMY -> AcademyScreen(
                     completedModules = completedAcademyModules,
+                    checklistProgress = checklistProgress,
                     skillLevel = skillLevel,
+                    onSkillLevelChange = viewModel::setSkillLevel,
                     practiceState = academyPracticeState,
                     customLessonState = customLessonState,
                     onToggleModuleCompleted = viewModel::toggleAcademyModuleCompleted,
+                    onToggleChecklistStep = viewModel::toggleChecklistStep,
                     onStartPractice = viewModel::startAcademyPractice,
                     onSubmitAnswer = viewModel::submitAcademyAnswer,
                     onDismissPractice = viewModel::dismissAcademyPractice,
@@ -430,6 +433,7 @@ fun TechDiagApp(
                     subMode = workshopSubMode,
                     onSubModeChange = { workshopSubMode = it },
                     skillLevel = skillLevel,
+                    onSkillLevelChange = viewModel::setSkillLevel,
                     checklistProgress = checklistProgress,
                     historyReports = historyReports,
                     workshopCases = workshopCases,

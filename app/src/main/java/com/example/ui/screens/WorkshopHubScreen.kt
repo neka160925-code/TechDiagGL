@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -46,6 +47,7 @@ fun WorkshopHubScreen(
     subMode: Int,
     onSubModeChange: (Int) -> Unit,
     skillLevel: TechSkillLevel,
+    onSkillLevelChange: (TechSkillLevel) -> Unit,
     checklistProgress: Map<String, Boolean>,
     historyReports: List<DiagnosticReport>,
     workshopCases: List<WorkshopCase>,
@@ -81,6 +83,19 @@ fun WorkshopHubScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
+                selected = subMode == 6,
+                onClick = { onSubModeChange(6) },
+                label = { Text("🎓 Explicar al Cliente") },
+                leadingIcon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("workshop_client_explainer_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = EmeraldAccent,
+                    selectedLabelColor = SlateBg,
+                    containerColor = SlateCard,
+                    labelColor = TextSecondary
+                )
+            )
+            FilterChip(
                 selected = subMode == 0,
                 onClick = { onSubModeChange(0) },
                 label = { Text("Checklists") },
@@ -108,7 +123,7 @@ fun WorkshopHubScreen(
             FilterChip(
                 selected = subMode == 1,
                 onClick = { onSubModeChange(1) },
-                label = { Text("Árbol Guiado") },
+                label = { Text("Diagnóstico Guiado") },
                 leadingIcon = { Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("workshop_tree_chip"),
                 colors = FilterChipDefaults.filterChipColors(
@@ -166,6 +181,8 @@ fun WorkshopHubScreen(
                     onResetGuide = onResetChecklist
                 )
                 1 -> OfflineDiagnosticTreeScreen(
+                    skillLevel = skillLevel,
+                    onSkillLevelChange = onSkillLevelChange,
                     onShowToast = onShowToast
                 )
                 2 -> PowerSupplyAnalyzerScreen(
@@ -183,6 +200,9 @@ fun WorkshopHubScreen(
                     onShowToast = onShowToast
                 )
                 5 -> WorkshopCalculatorsScreen(
+                    onShowToast = onShowToast
+                )
+                6 -> ClientExplainerScreen(
                     onShowToast = onShowToast
                 )
                 else -> HistoryAndWorkshopScreen(

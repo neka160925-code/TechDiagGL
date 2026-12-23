@@ -5,14 +5,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,7 +23,6 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -38,14 +34,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -56,17 +54,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.DiagnosticOutcomeNode
 import com.example.data.DiagnosticQuestionNode
+import com.example.data.DiagnosticTreeTutorData
 import com.example.data.OfflineDiagnosticTreeData
+import com.example.data.SchematicGlossaryData
+import com.example.model.SchematicTermDef
+import com.example.model.TechSkillLevel
 import com.example.ui.components.CircularStepBadge
-import com.example.ui.components.CourseCalloutBox
+import com.example.ui.components.InteractiveShortCircuitHuntCard
+import com.example.ui.components.SchematicTermPopupDialog
 import com.example.ui.components.TechMonospaceBadge
+import com.example.ui.components.TutorFourBlockSection
+import com.example.ui.components.TutorModeToggleBar
 import com.example.ui.components.formatTechnicalAnnotatedString
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
-import com.example.ui.theme.LabCodeBg
-import com.example.ui.theme.LabCodeBorder
 import com.example.ui.theme.SlateBg
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -79,13 +82,26 @@ private data class TreeHistoryStep(
     val answeredYes: Boolean
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Diagnóstico Guiado Offline rediseñado con estructura visual de 4 Bloques:
+ * - Interruptor superior "🌱 Modo Aprendiz / ⚡ Modo Técnico" + Glosario tocable
+ * - Cada pregunta y cada falla aislada incluye:
+ *   Bloque 1 (Palabras simples + analogía)
+ *   Bloque 2 (Diagrama Esquemático Interactivo Canvas con TPs tocables y puntas iluminadas)
+ *   Bloque 3 (Guía de Medición con Multímetro Vectorial Canvas + Puntas + Normal vs Falla + SMD)
+ *   Bloque 4 (Checklist interactivo antes de contestar SÍ / NO o ejecutar la reparación)
+ */
 @Composable
 fun OfflineDiagnosticTreeScreen(
+    skillLevel: TechSkillLevel,
+    onSkillLevelChange: (TechSkillLevel) -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val history = remember { mutableStateListOf<TreeHistoryStep>() }
+    val localChecks = remember { mutableStateMapOf<String, Boolean>() }
+    var popupTerm by remember { mutableStateOf<SchematicTermDef?>(null) }
+
     val currentNodeId = history.lastOrNull()?.let { last ->
         val prevQuestion = OfflineDiagnosticTreeData.nodes[last.nodeId] as? DiagnosticQuestionNode
         if (last.answeredYes) prevQuestion?.yesNextId else prevQuestion?.noNextId
@@ -96,6 +112,10 @@ fun OfflineDiagnosticTreeScreen(
 
     val clipboard = LocalClipboardManager.current
 
+    val openAcronymPopup: (String) -> Unit = { token ->
+        SchematicGlossaryData.findByToken(token)?.let { popupTerm = it }
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
@@ -104,6 +124,15 @@ fun OfflineDiagnosticTreeScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 1. Interruptor 🌱 Modo Aprendiz / ⚡ Modo Técnico
+            item {
+                TutorModeToggleBar(
+                    skillLevel = skillLevel,
+                    onSkillLevelChange = onSkillLevelChange
+                )
+            }
+
+            // 2. Cabecera del Diagnóstico Guiado + Controles Atrás/Reiniciar
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -128,13 +157,13 @@ fun OfflineDiagnosticTreeScreen(
                                 Icon(Icons.Default.AccountTree, contentDescription = null, tint = CyanAccent)
                                 Column {
                                     Text(
-                                        text = "Asistente Guiado Sin Internet",
+                                        text = "Diagnóstico Guiado Paso a Paso",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Árbol de descarte eléctrico Sí/No paso a paso en mesa",
+                                        text = "Mide cada punto con el multímetro gráfico y responde SÍ o NO.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -157,7 +186,8 @@ fun OfflineDiagnosticTreeScreen(
                                 TextButton(
                                     onClick = {
                                         if (history.isNotEmpty()) history.removeAt(history.lastIndex)
-                                    }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.ArrowBack,
@@ -168,10 +198,16 @@ fun OfflineDiagnosticTreeScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("Paso anterior", color = CyanAccent)
                                 }
-                                TextButton(onClick = { history.clear() }) {
+                                TextButton(
+                                    onClick = {
+                                        history.clear()
+                                        localChecks.clear()
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
                                     Icon(
                                         Icons.Default.Refresh,
-                                        contentDescription = "Reiniciar árbol",
+                                        contentDescription = "Reiniciar diagnóstico",
                                         tint = AmberAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -184,13 +220,18 @@ fun OfflineDiagnosticTreeScreen(
                 }
             }
 
+            // 3. Tarjeta Activa del Árbol con Estructura Completa de 4 Bloques Visuales
             item {
-                AnimatedContent(targetState = currentNode, label = "tree_node") { node ->
+                AnimatedContent(targetState = currentNode, label = "guided_tutor_node") { node ->
                     when (node) {
                         is DiagnosticQuestionNode -> {
-                            QuestionTreeCard(
+                            GuidedQuestionVisualCard(
                                 stepNumber = history.size + 1,
                                 node = node,
+                                skillLevel = skillLevel,
+                                checkedState = localChecks,
+                                onToggleCheck = { id, checked -> localChecks[id] = checked },
+                                onAcronymClick = openAcronymPopup,
                                 onAnswerYes = {
                                     history.add(TreeHistoryStep(node.id, node.question, true))
                                 },
@@ -201,26 +242,34 @@ fun OfflineDiagnosticTreeScreen(
                         }
 
                         is DiagnosticOutcomeNode -> {
-                            OutcomeTreeCard(
+                            GuidedOutcomeVisualCard(
                                 node = node,
+                                skillLevel = skillLevel,
+                                checkedState = localChecks,
+                                onToggleCheck = { id, checked -> localChecks[id] = checked },
+                                onAcronymClick = openAcronymPopup,
                                 onCopySummary = {
                                     val summary = buildString {
-                                        appendLine("${node.isolatedStage}")
+                                        appendLine(node.isolatedStage)
                                         appendLine(node.summary)
                                         appendLine("Componentes sospechosos: ${node.probableComponents.joinToString("; ")}")
                                         appendLine("Verificación: ${node.multimeterVerification}")
                                         appendLine("Acción recomendada: ${node.nextAction}")
                                     }
                                     clipboard.setText(AnnotatedString(summary))
-                                    onShowToast("Resultado de descarte copiado")
+                                    onShowToast("Diagnóstico aislado copiado")
                                 },
-                                onRestart = { history.clear() }
+                                onRestart = {
+                                    history.clear()
+                                    localChecks.clear()
+                                }
                             )
                         }
                     }
                 }
             }
 
+            // 4. Ruta de Descarte Recorrida
             if (history.isNotEmpty()) {
                 item {
                     Card(
@@ -268,120 +317,126 @@ fun OfflineDiagnosticTreeScreen(
             }
         }
     }
+
+    popupTerm?.let { def ->
+        SchematicTermPopupDialog(
+            term = def,
+            skillLevel = skillLevel,
+            onDismiss = { popupTerm = null }
+        )
+    }
 }
 
 @Composable
-private fun QuestionTreeCard(
+private fun GuidedQuestionVisualCard(
     stepNumber: Int,
     node: DiagnosticQuestionNode,
+    skillLevel: TechSkillLevel,
+    checkedState: Map<String, Boolean>,
+    onToggleCheck: (String, Boolean) -> Unit,
+    onAcronymClick: (String) -> Unit,
     onAnswerYes: () -> Unit,
     onAnswerNo: () -> Unit
 ) {
-    Card(
+    val tutorContent = remember(node.id) { DiagnosticTreeTutorData.forQuestion(node) }
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
-        colors = CardDefaults.cardColors(containerColor = SlateCard)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Encabezado claro de la pregunta actual
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.2.dp, CyanAccent.copy(alpha = 0.65f)),
+            colors = CardDefaults.cardColors(containerColor = SlateCard)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CircularStepBadge(number = stepNumber, accentColor = CyanAccent)
-                TechMonospaceBadge(
-                    text = node.stageBadge,
-                    accentColor = CyanAccent,
-                    showCopyIcon = false
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularStepBadge(number = stepNumber, accentColor = CyanAccent)
+                    TechMonospaceBadge(
+                        text = node.stageBadge,
+                        accentColor = CyanAccent,
+                        showCopyIcon = false
+                    )
+                }
+                Text(
+                    text = formatTechnicalAnnotatedString(node.question),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
                 )
             }
+        }
 
-            Text(
-                text = formatTechnicalAnnotatedString(node.question),
-                style = MaterialTheme.typography.headlineSmall,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
+        // Estructura visual unificada de 4 Bloques para esta medición
+        TutorFourBlockSection(
+            content = tutorContent,
+            skillLevel = skillLevel,
+            checkedState = checkedState,
+            onToggleCheck = onToggleCheck,
+            onAcronymClick = onAcronymClick,
+            showSmdVisualCard = true
+        )
 
-            Surface(
-                color = LabCodeBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, LabCodeBorder)
+        // Botones de decisión SÍ / NO tras completar el checklist
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.45f)),
+            colors = CardDefaults.cardColors(containerColor = SlateCard)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Text(
+                    text = "¿Qué resultado obtuviste en tu medición?",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Button(
+                        onClick = onAnswerYes,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("tree_yes_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldAccent,
+                            contentColor = SlateBg
+                        ),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(
-                            Icons.Default.ElectricBolt,
-                            contentDescription = null,
-                            tint = CyanAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "CÓMO COMPROBAR EN MESA",
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanAccent
-                        )
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("SÍ", fontWeight = FontWeight.Bold)
                     }
-                    Text(
-                        text = formatTechnicalAnnotatedString(node.howToCheck),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextPrimary
-                    )
-                    HorizontalDivider(color = LabCodeBorder)
-                    Text(
-                        text = formatTechnicalAnnotatedString("Referencia normal: ${node.expectedReading}"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldAccent
-                    )
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onAnswerYes,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .testTag("tree_yes_button"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldAccent,
-                        contentColor = SlateBg
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("SÍ", fontWeight = FontWeight.Bold)
-                }
-
-                OutlinedButton(
-                    onClick = onAnswerNo,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .testTag("tree_no_button"),
-                    border = BorderStroke(1.2.dp, CoralError),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralError),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("NO", fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = onAnswerNo,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("tree_no_button"),
+                        border = BorderStroke(1.3.dp, CoralError),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralError),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("NO", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -389,126 +444,101 @@ private fun QuestionTreeCard(
 }
 
 @Composable
-private fun OutcomeTreeCard(
+private fun GuidedOutcomeVisualCard(
     node: DiagnosticOutcomeNode,
+    skillLevel: TechSkillLevel,
+    checkedState: Map<String, Boolean>,
+    onToggleCheck: (String, Boolean) -> Unit,
+    onAcronymClick: (String) -> Unit,
     onCopySummary: () -> Unit,
     onRestart: () -> Unit
 ) {
+    val tutorContent = remember(node.id) { DiagnosticTreeTutorData.forOutcome(node) }
     val borderAccent = if (node.isCriticalShort) CoralError else EmeraldAccent
 
-    Card(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.2.dp, borderAccent.copy(alpha = 0.7f)),
-        colors = CardDefaults.cardColors(containerColor = SlateCard)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.4.dp, borderAccent.copy(alpha = 0.75f)),
+            colors = CardDefaults.cardColors(containerColor = SlateCard)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (node.isCriticalShort) {
-                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = CoralError)
-                    }
-                    TechMonospaceBadge(
-                        text = node.stageBadge,
-                        accentColor = borderAccent,
-                        showCopyIcon = false
-                    )
-                }
-                IconButton(
-                    onClick = onCopySummary,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        contentDescription = "Copiar diagnóstico aislado",
-                        tint = CyanAccent
-                    )
-                }
-            }
-
-            Text(
-                text = node.isolatedStage,
-                style = MaterialTheme.typography.headlineSmall,
-                color = borderAccent,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = formatTechnicalAnnotatedString(node.summary),
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextPrimary
-            )
-
-            Surface(
-                color = LabCodeBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, LabCodeBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "COMPONENTES SOSPECHOSOS",
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AmberAccent
-                    )
-                    node.probableComponents.forEachIndexed { idx, comp ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            CircularStepBadge(number = idx + 1, accentColor = AmberAccent)
-                            Text(
-                                text = formatTechnicalAnnotatedString(comp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (node.isCriticalShort) {
+                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = CoralError)
                         }
+                        TechMonospaceBadge(
+                            text = node.stageBadge,
+                            accentColor = borderAccent,
+                            showCopyIcon = false
+                        )
+                    }
+                    IconButton(
+                        onClick = onCopySummary,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = "Copiar diagnóstico aislado",
+                            tint = CyanAccent
+                        )
                     }
                 }
+
+                Text(
+                    text = node.isolatedStage,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = borderAccent,
+                    fontWeight = FontWeight.Bold
+                )
             }
+        }
 
-            CourseCalloutBox(
-                title = "🔌 Punto de Medición y Confirmación",
-                body = node.multimeterVerification,
-                isWarning = false
-            )
+        // Estructura completa de 4 Bloques Visuales para la falla aislada
+        TutorFourBlockSection(
+            content = tutorContent,
+            skillLevel = skillLevel,
+            checkedState = checkedState,
+            onToggleCheck = onToggleCheck,
+            onAcronymClick = onAcronymClick,
+            showSmdVisualCard = true
+        )
 
-            CourseCalloutBox(
-                title = if (node.isCriticalShort) "⚠️ Protocolo Seguro de Intervención" else "🛠️ Siguiente Acción Recomendada",
-                body = node.nextAction,
-                isWarning = node.isCriticalShort
-            )
+        // Si el diagnóstico final es un corto, ofrecer mini-simulador interactivo de caza de corto
+        if (node.isCriticalShort) {
+            InteractiveShortCircuitHuntCard()
+        }
 
-            Button(
-                onClick = onRestart,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("tree_restart_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanAccent,
-                    contentColor = SlateBg
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Evaluar Otro Equipo", fontWeight = FontWeight.Bold)
-            }
+        Button(
+            onClick = onRestart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .testTag("tree_restart_button"),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanAccent,
+                contentColor = SlateBg
+            ),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Evaluar Otro Equipo", fontWeight = FontWeight.Bold)
         }
     }
 }
