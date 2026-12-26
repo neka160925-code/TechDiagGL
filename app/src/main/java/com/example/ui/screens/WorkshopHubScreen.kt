@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.DiagnosticReport
+import com.example.model.TechEquipmentMode
 import com.example.model.TechNote
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
@@ -48,6 +49,8 @@ fun WorkshopHubScreen(
     onSubModeChange: (Int) -> Unit,
     skillLevel: TechSkillLevel,
     onSkillLevelChange: (TechSkillLevel) -> Unit,
+    equipmentMode: TechEquipmentMode,
+    onEquipmentModeChange: (TechEquipmentMode) -> Unit,
     checklistProgress: Map<String, Boolean>,
     historyReports: List<DiagnosticReport>,
     workshopCases: List<WorkshopCase>,
@@ -183,6 +186,8 @@ fun WorkshopHubScreen(
                 1 -> OfflineDiagnosticTreeScreen(
                     skillLevel = skillLevel,
                     onSkillLevelChange = onSkillLevelChange,
+                    equipmentMode = equipmentMode,
+                    onEquipmentModeChange = onEquipmentModeChange,
                     onShowToast = onShowToast
                 )
                 2 -> PowerSupplyAnalyzerScreen(

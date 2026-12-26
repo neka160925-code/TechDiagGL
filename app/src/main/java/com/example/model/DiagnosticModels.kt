@@ -169,11 +169,21 @@ data class AcademyModule(
     val measurementPoint: String = ""
 )
 
+enum class LabelScanSource(val badgeLabel: String) {
+    GEMINI_VISION("Gemini Vision"),
+    MLKIT_OFFLINE("ML Kit Offline")
+}
+
 data class ScannedDeviceInfo(
     val brand: String,
     val model: String,
-    val motherboardRev: String
-)
+    val motherboardRev: String,
+    val chargerVoltage: String = "",
+    val source: LabelScanSource = LabelScanSource.GEMINI_VISION
+) {
+    fun hasAnyField(): Boolean =
+        brand.isNotBlank() || model.isNotBlank() || motherboardRev.isNotBlank() || chargerVoltage.isNotBlank()
+}
 
 data class TechNote(
     val id: String,
@@ -209,6 +219,31 @@ enum class TechSkillLevel(
     companion object {
         fun fromKey(key: String?): TechSkillLevel =
             entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: APPRENTICE
+    }
+}
+
+enum class TechEquipmentMode(
+    val storageKey: String,
+    val shortLabel: String,
+    val badgeText: String,
+    val summaryHint: String
+) {
+    MULTIMETER_AND_CHARGER(
+        storageKey = "solo_multimetro_cargador",
+        shortLabel = "🧰 Solo Multímetro + Cargador",
+        badgeText = "SOLO MULTÍMETRO + CARGADOR",
+        summaryHint = "Guías e IA sin fuente de banco ni osciloscopio: solo escalas 20V⎓, ->|-, 🔊, 200 Ω y cargador original."
+    ),
+    FULL_WORKSHOP(
+        storageKey = "taller_completo",
+        shortLabel = "🔬 Taller Completo",
+        badgeText = "TALLER COMPLETO",
+        summaryHint = "Incluye consumo en fuente de laboratorio (mA/A), inyección regulada y mediciones avanzadas."
+    );
+
+    companion object {
+        fun fromKey(key: String?): TechEquipmentMode =
+            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: FULL_WORKSHOP
     }
 }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.SchematicGlossaryData
 import com.example.model.MeasurementGuideStep
 import com.example.model.SchematicTermDef
+import com.example.model.TechEquipmentMode
 import com.example.model.TechSkillLevel
 import com.example.model.TutorFourBlockContent
 import com.example.ui.theme.AmberAccent
@@ -378,9 +379,11 @@ fun TutorFourBlockSection(
     onToggleCheck: (String, Boolean) -> Unit,
     onAcronymClick: (String) -> Unit,
     showSmdVisualCard: Boolean = true,
+    equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP,
     modifier: Modifier = Modifier
 ) {
     val isApprentice = skillLevel == TechSkillLevel.APPRENTICE
+    val isBasicToolsMode = equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -467,13 +470,39 @@ fun TutorFourBlockSection(
         // =========================================================================
         BlockContainerCard(
             blockNumber = "BLOQUE 3",
-            blockTitle = "🔧 Guía Exacta de Medición Paso a Paso",
+            blockTitle = if (isBasicToolsMode) {
+                "🔧 Guía con Solo Multímetro + Cargador"
+            } else {
+                "🔧 Guía Exacta de Medición Paso a Paso"
+            },
             accentColor = AmberAccent
         ) {
-            content.measurementSteps.forEach { step ->
+            if (isBasicToolsMode) {
+                Surface(
+                    color = CyanAccent.copy(alpha = 0.10f),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "🧰 Adaptado a Multímetro Estándar (20V⎓, 🔊, ->|-, 200 Ω) + Cargador Original. Sin fuente de banco ni osciloscopio.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 9.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            content.measurementSteps.forEach { rawStep ->
+                val adaptedStep = remember(rawStep, equipmentMode) {
+                    adaptMeasurementStepForEquipmentMode(rawStep, equipmentMode)
+                }
                 MeasurementStepVisualCard(
-                    step = step,
+                    step = adaptedStep,
                     skillLevel = skillLevel,
+                    equipmentMode = equipmentMode,
                     onAcronymClick = onAcronymClick
                 )
             }
@@ -629,6 +658,7 @@ private fun BlockContainerCard(
 private fun MeasurementStepVisualCard(
     step: MeasurementGuideStep,
     skillLevel: TechSkillLevel,
+    equipmentMode: TechEquipmentMode,
     onAcronymClick: (String) -> Unit
 ) {
     Surface(
@@ -710,7 +740,8 @@ private fun MeasurementStepVisualCard(
                 normalLcdValue = step.normalLcdValue,
                 faultLcdValue = step.faultLcdValue,
                 isFaultBeep = step.isFaultBeep,
-                testTagPrefix = "step_${step.stepNumber}_meter"
+                testTagPrefix = "step_${step.stepNumber}_meter",
+                equipmentMode = equipmentMode
             )
 
             // Probe Placement Side-by-Side (Black Probe vs Red Probe)

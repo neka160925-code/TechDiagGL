@@ -10,6 +10,7 @@ import com.example.model.InterrogationMessage
 import com.example.model.PracticeEvaluationResult
 import com.example.model.SavedPracticeCase
 import com.example.model.ScannedDeviceInfo
+import com.example.model.TechEquipmentMode
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
 import com.google.firebase.Firebase
@@ -125,7 +126,22 @@ REGLAS:
             TechSkillLevel.APPRENTICE ->
                 "NIVEL DEL TÉCNICO: MODO APRENDIZ 🟢. Explica cada paso con lenguaje cotidiano, analogías claras (ej. presión de agua para voltaje, cortocircuito como atajo directo a tierra), alertas básicas de seguridad (desconectar batería/cargador, no inyectar 19V en líneas bajas) y un glosario amplio sin asumir conocimientos previos."
             TechSkillLevel.EXPERT ->
-                "NIVEL DEL TÉCNICO: MODO EXPERTO ⚡. Omite analogías básicas y ve directo al grano: arquitectura de placa madre, rieles de energía (VIN, B+, 3.3V/5V ALW, VDDQ, VCore), señales de control (ACDET, RSMRST#, PM_SLP_S4#, SLP_S3#, VR_ON, PLT_RST#), caídas de tensión esperadas en modo diodo (0.xxx V), osciloscopio y puntos críticos de medición."
+                "NIVEL DEL TÉCNICO: MODO EXPERTO ⚡. Omite analogías básicas y ve directo al grano: arquitectura de placa madre, rieles de energía (VIN, B+, 3.3V/5V ALW, VDDQ, VCore), señales de control (ACDET, RSMRST#, PM_SLP_S4#, SLP_S3#, VR_ON, PLT_RST#), caídas de tensión esperadas en modo diodo (0.xxx V), y puntos críticos de medición."
+        }
+
+        private fun equipmentModeDirective(equipmentMode: TechEquipmentMode): String = when (equipmentMode) {
+            TechEquipmentMode.MULTIMETER_AND_CHARGER ->
+                """
+EQUIPO DISPONIBLE EN MESA (REGLA ESTRICTA): 🧰 SOLO MULTÍMETRO ESTÁNDAR + CARGADOR ORIGINAL.
+- El técnico NO tiene fuente de laboratorio (ni amperímetro de banco) y NO tiene osciloscopio.
+- PROHIBIDO pedirle medir consumos en miliamperios (mA / A) en fuente de banco o ver ondas en osciloscopio.
+- Adapta TODOS los pasos exclusivamente a 3 fases con herramientas básicas:
+  1) Medición en frío (sin energía): Continuidad (🔊), Escala de Diodos (->|-) y Ohmios bajos (200 Ω) comparando impedancias en bobinas y condensadores.
+  2) Seguimiento en caliente (con cargador original): Voltaje DC (20V⎓) desde Jack 19V -> compuertas de MOSFETs de entrada -> resistencia sensor (PR) -> 3.3V/5V Always -> Pin 8 BIOS y botón de encendido.
+  3) Detección segura de cortos sin fuente de banco: comparación de baja resistencia (200 Ω) o módulo regulador económico Step-Down ajustado a MÁXIMO 1.2V / 1.2A (advirtiendo NUNCA aplicar 19V ni 5V directo en líneas de CPU o RAM).
+                """.trimIndent()
+            TechEquipmentMode.FULL_WORKSHOP ->
+                "EQUIPO DISPONIBLE EN MESA: 🔬 TALLER COMPLETO (multímetro, fuente de laboratorio regulable con lectura de mA/A, estación de calor y herramientas completas)."
         }
     }
 
@@ -205,28 +221,23 @@ REGLAS:
     private val labelSchema by lazy {
         Schema.obj(
             properties = mapOf(
-                "brand" to Schema.string(description = "Marca del equipo o placa madre, ej. Lenovo, HP, Dell, Asus"),
-                "model" to Schema.string(description = "Modelo comercial o número de parte exacto del equipo"),
-                "motherboardRev" to Schema.string(description = "Código de placa o revisión si aparece visible, vacío si no")
+                "marca" to Schema.string(
+                    description = "Marca del fabricante (ej. HP, Lenovo, Dell, Asus, Acer, Apple, MSI). Cadena vacía si no aparece."
+                ),
+                "modelo" to Schema.string(
+                    description = "Modelo comercial combinado con el código/número de modelo exacto de la etiqueta (ej. IdeaPad 3 15ADA05 (81W1), Pavilion 15-eg0001la, MacBook Pro A1708). Cadena vacía si no se distingue."
+                ),
+                "placa_rev" to Schema.string(
+                    description = "Serigrafía de placa madre y revisión si aparece en la imagen (ej. LA-K051P Rev 1.0, NM-D471 Rev 1.0, DA0X8AMB6D0, 820-00165-A). Cadena vacía si no hay placa visible."
+                ),
+                "voltaje_cargador" to Schema.string(
+                    description = "Especificación eléctrica de entrada del cargador si aparece en la etiqueta (ej. 19.5V 3.33A, 20V 3.25A, 19V 4.74A). Cadena vacía si no aparece."
+                )
             )
         )
     }
 
-    private val primaryLabelModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = labelSchema
-                maxOutputTokens = 1024
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.LOW
-                }
-            }
-        )
-    }
-
-    private val fallbackLabelModel by lazy {
+    private val fastLabelVisionModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
@@ -236,6 +247,13 @@ REGLAS:
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.MINIMAL
                 }
+            },
+            systemInstruction = content {
+                text(
+                    "Eres un lector óptico experto en hardware de laptops, PCs y placas madre. " +
+                        "Sabes leer etiquetas traseras con letra diminuta, bajo contraste y muchos códigos mezclados, " +
+                        "y distinguir el modelo real del número de serie (S/N), FCC ID, IC ID, MAC o normas regulatorias."
+                )
             }
         )
     }
@@ -378,9 +396,10 @@ REGLAS:
         attachedBitmap: Bitmap?,
         similarCases: List<WorkshopCase>,
         skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
+        equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP,
         onProgress: (DiagnosticStreamUpdate) -> Unit
     ): DiagnosticStreamUpdate {
-        val promptContent = buildDiagnosticPrompt(input, attachedBitmap, similarCases, skillLevel)
+        val promptContent = buildDiagnosticPrompt(input, attachedBitmap, similarCases, skillLevel, equipmentMode)
 
         val candidates = if (input.useWebSearch) {
             listOf(
@@ -474,11 +493,16 @@ REGLAS:
         userQuestionOrMeasurement: String,
         useWebSearch: Boolean = false,
         skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
+        equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP,
         onChunkText: (String) -> Unit
     ): String {
         val chatHistory = buildList<Content> {
             add(content("user") {
-                text("${skillLevelDirective(skillLevel)}\n\nContexto del diagnóstico inicial en mesa:\n$diagnosisContext")
+                text(
+                    "${skillLevelDirective(skillLevel)}\n\n" +
+                        "${equipmentModeDirective(equipmentMode)}\n\n" +
+                        "Contexto del diagnóstico inicial en mesa:\n$diagnosisContext"
+                )
             })
             add(content("model") {
                 text("Entendido. Estoy listo para el Modo Interrogatorio Técnico. Indícame qué primera medición o síntoma verificaste.")
@@ -545,7 +569,8 @@ REGLAS:
         input: DiagnosticInput,
         bitmap: Bitmap?,
         similarCases: List<WorkshopCase>,
-        skillLevel: TechSkillLevel
+        skillLevel: TechSkillLevel,
+        equipmentMode: TechEquipmentMode
     ): Content = content {
         if (bitmap != null) {
             image(bitmap)
@@ -554,13 +579,19 @@ REGLAS:
         val sb = StringBuilder()
         sb.appendLine(skillLevelDirective(skillLevel))
         sb.appendLine()
+        sb.appendLine(equipmentModeDirective(equipmentMode))
+        sb.appendLine()
         sb.appendLine("SOLICITUD DE DIAGNÓSTICO DE LABORATORIO:")
         sb.appendLine("- Marca: ${input.brand.ifBlank { "No especificada" }}")
         sb.appendLine("- Modelo exacto: ${input.model.ifBlank { "No especificado" }}")
         sb.appendLine("- Placa madre / Revisión: ${input.motherboardRev.ifBlank { "No especificada" }}")
         sb.appendLine("- Comportamiento de ventiladores: ${input.fanBehavior.ifBlank { "No especificado" }}")
         sb.appendLine("- Comportamiento de LEDs / códigos: ${input.ledBehavior.ifBlank { "No especificado" }}")
-        sb.appendLine("- Consumo en fuente de laboratorio (mA/A): ${input.labPowerDrawMa.ifBlank { "No medido aún" }}")
+        if (equipmentMode == TechEquipmentMode.FULL_WORKSHOP) {
+            sb.appendLine("- Consumo en fuente de laboratorio (mA/A): ${input.labPowerDrawMa.ifBlank { "No medido aún" }}")
+        } else {
+            sb.appendLine("- Equipo de medición: Solo multímetro estándar (20V⎓, ->|-, 🔊, 200 Ω) + cargador original (SIN fuente de laboratorio ni osciloscopio).")
+        }
         sb.appendLine("- Síntomas detallados por el técnico:\n${input.symptoms.ifBlank { "Analizar imagen adjunta" }}")
 
         if (bitmap != null) {
@@ -586,47 +617,53 @@ REGLAS:
         val prompt = content {
             image(bitmap)
             text(
-                "Lee la etiqueta inferior del equipo o serigrafía de la placa madre. " +
-                    "Extrae únicamente la marca (brand), el modelo exacto (model) y el código/revisión de placa madre (motherboardRev) si es visible."
+                """
+Analiza cuidadosamente esta fotografía de una etiqueta trasera de laptop/PC o serigrafía de placa madre (aunque haya letras pequeñas, poco contraste o muchos códigos juntos).
+Extrae y devuelve ÚNICAMENTE el JSON estructurado con estos 4 campos:
+- "marca": Fabricante (ej. HP, Lenovo, Dell, Asus, Acer, Apple, MSI, Toshiba, Huawei, Samsung).
+- "modelo": Combina el modelo comercial con el código/número de modelo exacto de la etiqueta (ej. "IdeaPad 3 15ADA05 (81W1)", "Pavilion 15-cw1004la (TPN-Q207)", "Inspiron 15 3511 (P112F)", "MacBook Air A2337"). NO pongas números de serie (S/N), MAC ni códigos FCC/IC.
+- "placa_rev": Si ves serigrafía de placa madre, extrae el código exacto y su revisión (ej. "LA-K051P Rev 1.0", "NM-D471 Rev 1.0", "DA0X8AMB6D0", "820-00165-A"). Si es tapa externa sin código de placa, déjalo vacío "".
+- "voltaje_cargador": Si lees la entrada eléctrica de cargador (ej. "Input: 19.5V 3.33A", "20V ⎓ 3.25A", "19V === 3.42A"), devuélvelo limpio como "19.5V 3.33A". Si no aparece, déjalo vacío "".
+                """.trimIndent()
             )
         }
-        val models = listOf(primaryLabelModel, fallbackLabelModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-4-hydrogen", GEMINI_REQUEST_TIMEOUT_MS) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    buf.append(chunk.text.orEmpty())
-                }
-                buf.toString()
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", GEMINI_REQUEST_TIMEOUT_MS) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    buf.append(chunk.text.orEmpty())
-                }
-                buf.toString()
+        val jsonStr = withTimeout(15_000L) {
+            val buf = StringBuilder()
+            fastLabelVisionModel.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
             }
-        )
-        val (_, jsonStr) = executeModelPipeline(attempts, models)
+            buf.toString()
+        }
+        if (jsonStr.isBlank()) {
+            throw IllegalStateException("Gemini Vision devolvió una respuesta vacía.")
+        }
         val json = JSONObject(jsonStr)
         return ScannedDeviceInfo(
-            brand = json.optString("brand").trim(),
-            model = json.optString("model").trim(),
-            motherboardRev = json.optString("motherboardRev").trim()
+            brand = json.optString("marca").trim(),
+            model = json.optString("modelo").trim(),
+            motherboardRev = json.optString("placa_rev").trim(),
+            chargerVoltage = json.optString("voltaje_cargador").trim(),
+            source = com.example.model.LabelScanSource.GEMINI_VISION
         )
     }
 
     suspend fun generateAcademyPracticeCase(
         module: AcademyModule,
-        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
+        equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP
     ): SavedPracticeCase {
         val levelShort = if (skillLevel == TechSkillLevel.APPRENTICE) {
             "Nivel Aprendiz (claro y guiado)."
         } else {
             "Nivel Experto (rieles, señales #, diodo)."
         }
+        val toolShort = if (equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER) {
+            "SOLO Multímetro estándar (20V⎓, ->|-, 🔊, 200 Ω) y cargador original. NO incluyas mediciones de mA de fuente de banco ni osciloscopio."
+        } else {
+            "Taller completo (multímetro y/o fuente de laboratorio)."
+        }
         val prompt = """
-$levelShort
+$levelShort $toolShort
 Módulo ${module.code}: ${module.title}.
 Contexto: ${module.practiceTopicPrompt}
 Reglas estrictas:
@@ -677,11 +714,15 @@ Reglas estrictas:
         module: AcademyModule,
         practiceCase: SavedPracticeCase,
         studentAnswer: String,
-        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE
+        skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
+        equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP
     ): PracticeEvaluationResult {
         val levelShort = if (skillLevel == TechSkillLevel.APPRENTICE) "Modo Aprendiz." else "Modo Experto."
+        val equipShort = if (equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER) {
+            "Solo Multímetro estándar (20V⎓, ->|-, 🔊, 200 Ω) y cargador original (NO menciones fuente de banco ni osciloscopio)."
+        } else ""
         val prompt = """
-$levelShort Módulo ${module.code}: ${module.title}.
+$levelShort $equipShort Módulo ${module.code}: ${module.title}.
 Caso: ${practiceCase.toFormattedPromptText()}
 Referencia interna: ${practiceCase.referenceSolution.ifBlank { "Evalúa según mediciones" }}
 Respuesta del alumno: $studentAnswer
@@ -714,17 +755,19 @@ Responde SOLO el JSON del esquema en MÁXIMO 150 palabras totales.
     suspend fun generateCustomAcademyLesson(
         topic: String,
         skillLevel: TechSkillLevel = TechSkillLevel.APPRENTICE,
+        equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP,
         onChunkText: (String) -> Unit
     ): String {
         val prompt = """
 ${skillLevelDirective(skillLevel)}
+${equipmentModeDirective(equipmentMode)}
 
 Genera una CLASE PERSONALIZADA DE TALLER concisa (máximo 150 palabras) sobre:
 "$topic"
 
 Usa estos 4 puntos breves:
 1. 🎯 Función y falla típica.
-2. 📏 Mediciones clave (V DC / Modo Diodo).
+2. 📏 Mediciones clave (20V⎓ / Diodo ->|- / 200 Ω).
 3. 🛠️ Precaución de reemplazo.
 4. 🧪 Mini reto con 2 mediciones (sin revelar respuesta).
         """.trimIndent()

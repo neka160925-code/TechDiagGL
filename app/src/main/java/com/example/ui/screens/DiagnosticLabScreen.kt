@@ -114,8 +114,13 @@ import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.InterrogationMessage
+import com.example.model.LabelScanSource
+import com.example.model.ScannedDeviceInfo
+import com.example.model.TechEquipmentMode
 import com.example.model.TechSkillLevel
+import com.example.ui.components.BasicToolsThreePhaseProtocolCard
 import com.example.ui.components.CircularStepBadge
+import com.example.ui.components.EquipmentModeSelectorBar
 import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.components.TechnicalGlossaryAccordion
 import com.example.ui.components.TechnicalRichContent
@@ -139,6 +144,7 @@ import java.io.File
 fun DiagnosticLabScreen(
     input: DiagnosticInput,
     skillLevel: TechSkillLevel,
+    equipmentMode: TechEquipmentMode,
     attachedImageUri: Uri?,
     uiState: DiagnosticUiState,
     workshopCasesCount: Int,
@@ -148,8 +154,10 @@ fun DiagnosticLabScreen(
     interrogationError: String?,
     workshopFeedback: String?,
     isScanningLabel: Boolean,
+    lastScannedLabel: ScannedDeviceInfo? = null,
     isExportingPdf: Boolean,
     onSkillLevelChange: (TechSkillLevel) -> Unit,
+    onEquipmentModeChange: (TechEquipmentMode) -> Unit,
     onOpenPowerAnalyzer: () -> Unit,
     onOpenIcFinder: () -> Unit,
     onBrandChange: (String) -> Unit,
@@ -163,6 +171,7 @@ fun DiagnosticLabScreen(
     onImageSelected: (Uri?) -> Unit,
     onClearImage: () -> Unit,
     onScanModelLabel: (Uri) -> Unit,
+    onDismissScannedLabel: () -> Unit = {},
     onExportPdf: (DiagnosticReport) -> Unit,
     onRunDiagnosis: () -> Unit,
     onSendInterrogation: (String) -> Unit,
@@ -175,8 +184,7 @@ fun DiagnosticLabScreen(
     val clipboard = LocalClipboardManager.current
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingLabelUri by remember { mutableStateOf<Uri?>(null) }
-    var isLabelPermissionRequest by remember { mutableStateOf(false) }
+    var showLabelScannerDialog by remember { mutableStateOf(false) }
     var showSaveCaseDialog by remember { mutableStateOf(false) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
@@ -187,27 +195,13 @@ fun DiagnosticLabScreen(
         }
     }
 
-    val takeLabelPictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = pendingLabelUri
-        if (success && uri != null) {
-            onScanModelLabel(uri)
-        }
-    }
-
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             val uri = createTempPhotoUri(context)
-            if (isLabelPermissionRequest) {
-                pendingLabelUri = uri
-                takeLabelPictureLauncher.launch(uri)
-            } else {
-                pendingCameraUri = uri
-                takePictureLauncher.launch(uri)
-            }
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
         } else {
             onShowToast("Permiso de cámara denegado. Puedes usar Galería sin permisos.")
         }
@@ -251,11 +245,30 @@ fun DiagnosticLabScreen(
             }
 
             item {
+                EquipmentModeSelectorBar(
+                    equipmentMode = equipmentMode,
+                    onEquipmentModeChange = onEquipmentModeChange
+                )
+            }
+
+            if (equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER) {
+                item(key = "diag_basic_tools_protocol") {
+                    BasicToolsThreePhaseProtocolCard(
+                        skillLevel = skillLevel,
+                        initiallyExpanded = false
+                    )
+                }
+            }
+
+            item {
                 DiagnosticInputCard(
                     input = input,
+                    equipmentMode = equipmentMode,
                     attachedImageUri = attachedImageUri,
                     isLoading = uiState is DiagnosticUiState.Loading || uiState is DiagnosticUiState.Streaming,
                     isScanningLabel = isScanningLabel,
+                    lastScannedLabel = lastScannedLabel,
+                    onDismissScannedLabel = onDismissScannedLabel,
                     onOpenPowerAnalyzer = onOpenPowerAnalyzer,
                     onOpenIcFinder = onOpenIcFinder,
                     onBrandChange = onBrandChange,
@@ -267,18 +280,7 @@ fun DiagnosticLabScreen(
                     onPowerDrawChange = onPowerDrawChange,
                     onWebSearchToggle = onWebSearchToggle,
                     onScanLabelClick = {
-                        val hasPermission = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.CAMERA
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasPermission) {
-                            val uri = createTempPhotoUri(context)
-                            pendingLabelUri = uri
-                            takeLabelPictureLauncher.launch(uri)
-                        } else {
-                            isLabelPermissionRequest = true
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        }
+                        showLabelScannerDialog = true
                     },
                     onOpenCamera = {
                         val hasPermission = ContextCompat.checkSelfPermission(
@@ -290,7 +292,6 @@ fun DiagnosticLabScreen(
                             pendingCameraUri = uri
                             takePictureLauncher.launch(uri)
                         } else {
-                            isLabelPermissionRequest = false
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     },
@@ -505,6 +506,17 @@ fun DiagnosticLabScreen(
         }
     }
 
+    if (showLabelScannerDialog) {
+        ModelLabelScannerDialog(
+            onImageReady = { uri ->
+                showLabelScannerDialog = false
+                onScanModelLabel(uri)
+            },
+            onDismiss = { showLabelScannerDialog = false },
+            onShowToast = onShowToast
+        )
+    }
+
     if (showSaveCaseDialog && uiState is DiagnosticUiState.Success) {
         SaveWorkshopCaseDialog(
             report = uiState.report,
@@ -653,12 +665,16 @@ private fun GlobalSkillLevelSelectorCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiagnosticInputCard(
     input: DiagnosticInput,
+    equipmentMode: TechEquipmentMode,
     attachedImageUri: Uri?,
     isLoading: Boolean,
     isScanningLabel: Boolean,
+    lastScannedLabel: ScannedDeviceInfo?,
+    onDismissScannedLabel: () -> Unit,
     onOpenPowerAnalyzer: () -> Unit,
     onOpenIcFinder: () -> Unit,
     onBrandChange: (String) -> Unit,
@@ -708,21 +724,134 @@ private fun DiagnosticInputCard(
                 OutlinedButton(
                     onClick = onScanLabelClick,
                     enabled = !isScanningLabel,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = LabCodeBg,
+                        contentColor = CyanAccent
+                    ),
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("scan_model_camera_button")
                 ) {
                     if (isScanningLabel) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = CyanAccent)
                         Spacer(Modifier.width(6.dp))
-                        Text("Leyendo...", style = MaterialTheme.typography.labelSmall)
+                        Text("Analizando...", style = MaterialTheme.typography.labelSmall)
                     } else {
                         Icon(Icons.Default.QrCodeScanner, contentDescription = "Escanear etiqueta de modelo con cámara", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Escanear Modelo", style = MaterialTheme.typography.labelSmall)
+                        Text("Escanear Modelo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = isScanningLabel) {
+                Surface(
+                    color = LabCodeBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "🔎 Leyendo etiqueta / serigrafía con Gemini Vision (respaldo ML Kit)...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanAccent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = CyanAccent,
+                            trackColor = SlateBorder
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = !isScanningLabel && lastScannedLabel != null && lastScannedLabel.hasAnyField()) {
+                lastScannedLabel?.let { info ->
+                    val isVision = info.source == LabelScanSource.GEMINI_VISION
+                    val accent = if (isVision) EmeraldAccent else AmberAccent
+                    Surface(
+                        color = LabCodeBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scanned_label_result_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isVision) {
+                                        "✨ Detectado con Gemini Vision"
+                                    } else {
+                                        "📡 Modo Offline · ML Kit OCR"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(
+                                    onClick = onDismissScannedLabel,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Ocultar resumen de etiqueta escaneada",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (info.brand.isNotBlank()) {
+                                    TechMonospaceBadge(
+                                        text = "Marca: ${info.brand}",
+                                        accentColor = CyanAccent,
+                                        showCopyIcon = false
+                                    )
+                                }
+                                if (info.model.isNotBlank()) {
+                                    TechMonospaceBadge(
+                                        text = "Modelo: ${info.model}",
+                                        accentColor = EmeraldAccent,
+                                        showCopyIcon = false
+                                    )
+                                }
+                                if (info.motherboardRev.isNotBlank()) {
+                                    TechMonospaceBadge(
+                                        text = "Placa: ${info.motherboardRev}",
+                                        accentColor = AmberAccent,
+                                        showCopyIcon = false
+                                    )
+                                }
+                                if (info.chargerVoltage.isNotBlank()) {
+                                    TechMonospaceBadge(
+                                        text = "⚡ Cargador: ${info.chargerVoltage}",
+                                        accentColor = EmeraldAccent,
+                                        showCopyIcon = false
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -752,6 +881,8 @@ private fun DiagnosticInputCard(
                 )
             }
 
+            val isBasicToolsMode = equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER
+
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = input.motherboardRev,
@@ -762,33 +893,44 @@ private fun DiagnosticInputCard(
                     colors = fieldColors,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedTextField(
-                    value = input.labPowerDrawMa,
-                    onValueChange = onPowerDrawChange,
-                    label = { Text("Consumo (mA/A)") },
-                    placeholder = { Text("18 mA -> 320 mA") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f)
-                )
+                if (!isBasicToolsMode) {
+                    OutlinedTextField(
+                        value = input.labPowerDrawMa,
+                        onValueChange = onPowerDrawChange,
+                        label = { Text("Consumo (mA/A)") },
+                        placeholder = { Text("18 mA -> 320 mA") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
-            // Quick shortcuts to Bench Power Supply Analyzer & IC Replacement Finder
+            // Quick shortcuts adapted to selected equipment mode
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                AssistChip(
-                    onClick = onOpenPowerAnalyzer,
-                    label = { Text("⚡ Analizar consumo mA", style = MaterialTheme.typography.labelSmall) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = LabCodeBg,
-                        labelColor = CyanAccent
-                    ),
-                    modifier = Modifier.testTag("shortcut_power_analyzer_chip")
-                )
+                if (isBasicToolsMode) {
+                    TechMonospaceBadge(
+                        text = "🧰 MODO MULTÍMETRO + CARGADOR",
+                        accentColor = CyanAccent,
+                        showCopyIcon = false
+                    )
+                } else {
+                    AssistChip(
+                        onClick = onOpenPowerAnalyzer,
+                        label = { Text("⚡ Analizar consumo mA", style = MaterialTheme.typography.labelSmall) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = LabCodeBg,
+                            labelColor = CyanAccent
+                        ),
+                        modifier = Modifier.testTag("shortcut_power_analyzer_chip")
+                    )
+                }
                 AssistChip(
                     onClick = onOpenIcFinder,
                     label = { Text("🔍 Buscador de ICs y Reemplazos", style = MaterialTheme.typography.labelSmall) },
@@ -825,7 +967,15 @@ private fun DiagnosticInputCard(
                 value = input.symptoms,
                 onValueChange = onSymptomsChange,
                 label = { Text("Síntomas detallados y pruebas previas") },
-                placeholder = { Text("Ej: No da video al encender, consumo fijo en 0.38A, RAM probada, enciende Caps Lock...") },
+                placeholder = {
+                    Text(
+                        if (isBasicToolsMode) {
+                            "Ej: No enciende, llegan 19V al jack pero 0V en bobinas 3.3V/5V, sin pitido de corto en 200 Ω..."
+                        } else {
+                            "Ej: No da video al encender, consumo fijo en 0.38A, RAM probada, enciende Caps Lock..."
+                        }
+                    )
+                },
                 minLines = 3,
                 maxLines = 6,
                 colors = fieldColors,

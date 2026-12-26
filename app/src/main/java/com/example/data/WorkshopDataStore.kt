@@ -11,6 +11,7 @@ import com.example.model.DiagnosticReport
 import com.example.model.DiagnosticSection
 import com.example.model.GroundingSource
 import com.example.model.SavedPracticeCase
+import com.example.model.TechEquipmentMode
 import com.example.model.TechNote
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
@@ -35,6 +36,7 @@ class WorkshopDataStore(private val context: Context) {
         val ACADEMY_MODULES_JSON = stringPreferencesKey("academy_completed_modules_json")
         val TECH_NOTES_JSON = stringPreferencesKey("workshop_tech_notes_json")
         val SKILL_LEVEL_KEY = stringPreferencesKey("tech_skill_level")
+        val EQUIPMENT_MODE_KEY = stringPreferencesKey("tech_equipment_mode")
         val ACADEMY_PRACTICE_CACHE_JSON = stringPreferencesKey("academy_practice_cache_json")
     }
 
@@ -67,9 +69,19 @@ class WorkshopDataStore(private val context: Context) {
         TechSkillLevel.fromKey(prefs[Keys.SKILL_LEVEL_KEY])
     }
 
+    val techEquipmentModeFlow: Flow<TechEquipmentMode> = context.techDiagDataStore.data.map { prefs ->
+        TechEquipmentMode.fromKey(prefs[Keys.EQUIPMENT_MODE_KEY])
+    }
+
     suspend fun setSkillLevel(level: TechSkillLevel) {
         context.techDiagDataStore.edit { prefs ->
             prefs[Keys.SKILL_LEVEL_KEY] = level.storageKey
+        }
+    }
+
+    suspend fun setEquipmentMode(mode: TechEquipmentMode) {
+        context.techDiagDataStore.edit { prefs ->
+            prefs[Keys.EQUIPMENT_MODE_KEY] = mode.storageKey
         }
     }
 

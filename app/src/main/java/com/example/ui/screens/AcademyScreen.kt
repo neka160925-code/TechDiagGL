@@ -71,19 +71,28 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AcademyTutorContentData
 import com.example.data.OfflineAcademyData
 import com.example.data.SchematicGlossaryData
+import com.example.data.SmdIdentifierData
+import com.example.data.SmdPartId
 import com.example.model.AcademyModule
 import com.example.model.SavedPracticeCase
 import com.example.model.SchematicTermDef
 import com.example.model.SmdVisualType
+import com.example.model.TechEquipmentMode
 import com.example.model.TechSkillLevel
+import com.example.ui.components.BasicToolsThreePhaseProtocolCard
+import com.example.ui.components.EquipmentModeSelectorBar
 import com.example.ui.components.InteractiveShortCircuitHuntCard
 import com.example.ui.components.SchematicTermPopupDialog
+import com.example.ui.components.SmdComponentInteractiveCard
+import com.example.ui.components.SmdIdentifierHeaderControls
 import com.example.ui.components.SmdPhysicalVsSymbolCard
 import com.example.ui.components.TappableGlossaryChipsRow
 import com.example.ui.components.TechMonospaceBadge
 import com.example.ui.components.TechnicalRichContent
 import com.example.ui.components.TutorFourBlockSection
 import com.example.ui.components.TutorModeToggleBar
+import com.example.ui.components.rememberSafeContinuityBeeper
+import com.example.ui.components.rememberSmdDamagedStateMap
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
@@ -110,6 +119,8 @@ fun AcademyScreen(
     checklistProgress: Map<String, Boolean>,
     skillLevel: TechSkillLevel,
     onSkillLevelChange: (TechSkillLevel) -> Unit,
+    equipmentMode: TechEquipmentMode,
+    onEquipmentModeChange: (TechEquipmentMode) -> Unit,
     practiceState: AcademyPracticeUiState,
     customLessonState: CustomLessonUiState,
     onToggleModuleCompleted: (String, Boolean) -> Unit,
@@ -124,8 +135,22 @@ fun AcademyScreen(
 ) {
     val modules = OfflineAcademyData.modules
     val expandedMap = remember { mutableStateMapOf("m4" to true) }
-    var activeViewTab by rememberSaveable { mutableIntStateOf(0) } // 0=Lecciones 4 Bloques, 1=Simulador Corto/SMD, 2=Tutor IA
+    var activeViewTab by rememberSaveable { mutableIntStateOf(0) } // 0=Lecciones, 4=Piezas SMD, 1=Simulador Corto, 2=Tutor IA, 3=Explicar al Cliente
     var popupTerm by remember { mutableStateOf<SchematicTermDef?>(null) }
+    var smdSelectedFilter by remember { mutableStateOf<SmdPartId?>(null) }
+    var smdUseBlueBoard by rememberSaveable { mutableStateOf(false) }
+    var smdSoundEnabled by rememberSaveable { mutableStateOf(true) }
+    val smdDamagedMap = rememberSmdDamagedStateMap()
+    val playContinuityBeep = rememberSafeContinuityBeeper()
+    val academyTabs = remember {
+        listOf(
+            0 to "📚 Lecciones (4 Bloques)",
+            4 to "🔬 Identificar Piezas SMD",
+            1 to "🔍 Simulador Corto",
+            2 to "🤖 Clase IA a Demanda",
+            3 to "🎓 Explicar al Cliente"
+        )
+    }
 
     val completedCount = modules.count { completedModules.contains(it.id) }
     val progressRatio = completedCount.toFloat() / modules.size.coerceAtLeast(1).toFloat()
@@ -151,12 +176,7 @@ fun AcademyScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(
-                    0 to "📚 Lecciones (4 Bloques)",
-                    1 to "🔍 Simulador Corto & SMD",
-                    2 to "🤖 Clase IA a Demanda",
-                    3 to "🎓 Explicar al Cliente"
-                ).forEach { (tabIdx, label) ->
+                academyTabs.forEach { (tabIdx, label) ->
                     FilterChip(
                         selected = activeViewTab == tabIdx,
                         onClick = { activeViewTab = tabIdx },
@@ -240,11 +260,18 @@ fun AcademyScreen(
                     }
                 }
 
-                // 2. Interruptor "🌱 Modo Aprendiz / ⚡ Modo Técnico"
+                // 2. Interruptor "🌱 Modo Aprendiz / ⚡ Modo Técnico" + Selector Global de Equipo
                 item {
                     TutorModeToggleBar(
                         skillLevel = skillLevel,
                         onSkillLevelChange = onSkillLevelChange
+                    )
+                }
+
+                item {
+                    EquipmentModeSelectorBar(
+                        equipmentMode = equipmentMode,
+                        onEquipmentModeChange = onEquipmentModeChange
                     )
                 }
 
@@ -256,18 +283,13 @@ fun AcademyScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(
-                            0 to "📚 Lecciones (4 Bloques)",
-                            1 to "🔍 Simulador Corto & SMD",
-                            2 to "🤖 Clase IA a Demanda",
-                            3 to "🎓 Explicar al Cliente"
-                        ).forEach { (tabIdx, label) ->
+                        academyTabs.forEach { (tabIdx, label) ->
                             FilterChip(
                                 selected = activeViewTab == tabIdx,
                                 onClick = { activeViewTab = tabIdx },
                                 label = { Text(label, fontWeight = FontWeight.SemiBold) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CyanAccent,
+                                    selectedContainerColor = if (tabIdx == 4) EmeraldAccent else CyanAccent,
                                     selectedLabelColor = SlateBg,
                                     containerColor = SlateCard,
                                     labelColor = TextSecondary
@@ -282,12 +304,21 @@ fun AcademyScreen(
 
                 when (activeViewTab) {
                     0 -> {
+                        if (equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER) {
+                            item(key = "academy_basic_tools_protocol") {
+                                BasicToolsThreePhaseProtocolCard(
+                                    skillLevel = skillLevel,
+                                    initiallyExpanded = false
+                                )
+                            }
+                        }
                         items(modules, key = { it.id }) { module ->
                             val isCompleted = completedModules.contains(module.id)
                             val isExpanded = expandedMap[module.id] ?: false
                             VisualTutorModuleCard(
                                 module = module,
                                 skillLevel = skillLevel,
+                                equipmentMode = equipmentMode,
                                 isCompleted = isCompleted,
                                 isExpanded = isExpanded,
                                 checklistProgress = checklistProgress,
@@ -296,6 +327,39 @@ fun AcademyScreen(
                                 onToggleChecklistStep = onToggleChecklistStep,
                                 onAcronymClick = openAcronymPopup,
                                 onStartPractice = { onStartPractice(module, false) }
+                            )
+                        }
+                    }
+
+                    4 -> {
+                        item(key = "smd_identifier_controls") {
+                            SmdIdentifierHeaderControls(
+                                selectedFilter = smdSelectedFilter,
+                                onSelectFilter = { smdSelectedFilter = it },
+                                useBlueBoard = smdUseBlueBoard,
+                                onBoardColorChange = { smdUseBlueBoard = it },
+                                soundEnabled = smdSoundEnabled,
+                                onToggleSound = { smdSoundEnabled = !smdSoundEnabled }
+                            )
+                        }
+                        val filteredParts = if (smdSelectedFilter == null) {
+                            SmdIdentifierData.allParts
+                        } else {
+                            SmdIdentifierData.allParts.filter { it.id == smdSelectedFilter }
+                        }
+                        items(filteredParts, key = { "smd_part_${it.id.name}" }) { spec ->
+                            val isDamaged = smdDamagedMap[spec.id] ?: false
+                            SmdComponentInteractiveCard(
+                                spec = spec,
+                                useBlueBoard = smdUseBlueBoard,
+                                isDamaged = isDamaged,
+                                onStateChange = { damaged ->
+                                    smdDamagedMap[spec.id] = damaged
+                                    val shouldBeep = if (damaged) spec.damagedBeep else spec.healthyBeep
+                                    if (smdSoundEnabled && shouldBeep) {
+                                        playContinuityBeep()
+                                    }
+                                }
                             )
                         }
                     }
@@ -324,6 +388,11 @@ fun AcademyScreen(
                                     onShowToast(toast)
                                 },
                                 onPracticeTopic = { topic ->
+                                    val toolFocus = if (equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER) {
+                                        "con lecturas de multímetro estándar (20V DC, diodo, continuidad, 200 Ω) y cargador original (SIN pedir fuente de banco ni osciloscopio)"
+                                    } else {
+                                        "con lecturas de multímetro o fuente de laboratorio"
+                                    }
                                     onStartPractice(
                                         AcademyModule(
                                             id = "custom_${topic.hashCode()}",
@@ -333,7 +402,7 @@ fun AcademyScreen(
                                             durationLabel = "A medida",
                                             sections = emptyList(),
                                             keyRules = emptyList(),
-                                            practiceTopicPrompt = "Tema personalizado elegido por el técnico: $topic. Plantea un caso práctico realista en mesa con lecturas de multímetro o fuente de laboratorio sobre este tema."
+                                            practiceTopicPrompt = "Tema personalizado elegido por el técnico: $topic. Plantea un caso práctico realista en mesa $toolFocus sobre este tema."
                                         ),
                                         false
                                     )
@@ -373,6 +442,7 @@ fun AcademyScreen(
 private fun VisualTutorModuleCard(
     module: AcademyModule,
     skillLevel: TechSkillLevel,
+    equipmentMode: TechEquipmentMode,
     isCompleted: Boolean,
     isExpanded: Boolean,
     checklistProgress: Map<String, Boolean>,
@@ -472,7 +542,8 @@ private fun VisualTutorModuleCard(
                         checkedState = checklistProgress,
                         onToggleCheck = onToggleChecklistStep,
                         onAcronymClick = onAcronymClick,
-                        showSmdVisualCard = true
+                        showSmdVisualCard = true,
+                        equipmentMode = equipmentMode
                     )
 
                     // Botón de Caso Práctico en Taller (Caché instantánea + Gemini Flash-Lite)

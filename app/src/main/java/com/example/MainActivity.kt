@@ -177,6 +177,7 @@ fun TechDiagApp(
 
     val input by viewModel.input.collectAsStateWithLifecycle()
     val skillLevel by viewModel.skillLevel.collectAsStateWithLifecycle()
+    val equipmentMode by viewModel.equipmentMode.collectAsStateWithLifecycle()
     val attachedImageUri by viewModel.attachedImageUri.collectAsStateWithLifecycle()
     val aiUiState by viewModel.aiUiState.collectAsStateWithLifecycle()
     val interrogationMessages by viewModel.interrogationMessages.collectAsStateWithLifecycle()
@@ -196,6 +197,7 @@ fun TechDiagApp(
     val powerSupplyAiState by viewModel.powerSupplyAiState.collectAsStateWithLifecycle()
     val icAiLookupState by viewModel.icAiLookupState.collectAsStateWithLifecycle()
     val isScanningLabel by viewModel.isScanningLabel.collectAsStateWithLifecycle()
+    val lastScannedLabel by viewModel.lastScannedLabel.collectAsStateWithLifecycle()
     val isExportingPdf by viewModel.isExportingPdf.collectAsStateWithLifecycle()
 
     var showSmdMagnifier by remember { mutableStateOf(false) }
@@ -346,6 +348,7 @@ fun TechDiagApp(
                 MainTab.DIAGNOSTIC -> DiagnosticLabScreen(
                     input = input,
                     skillLevel = skillLevel,
+                    equipmentMode = equipmentMode,
                     attachedImageUri = attachedImageUri,
                     uiState = aiUiState,
                     workshopCasesCount = workshopCases.size,
@@ -355,8 +358,10 @@ fun TechDiagApp(
                     interrogationError = interrogationError,
                     workshopFeedback = workshopFeedback,
                     isScanningLabel = isScanningLabel,
+                    lastScannedLabel = lastScannedLabel,
                     isExportingPdf = isExportingPdf,
                     onSkillLevelChange = viewModel::setSkillLevel,
+                    onEquipmentModeChange = viewModel::setEquipmentMode,
                     onOpenPowerAnalyzer = {
                         workshopSubMode = 2
                         selectedTabIndex = MainTab.WORKSHOP.ordinal
@@ -376,6 +381,7 @@ fun TechDiagApp(
                     onImageSelected = viewModel::setAttachedImage,
                     onClearImage = viewModel::clearAttachedImage,
                     onScanModelLabel = viewModel::scanDeviceLabel,
+                    onDismissScannedLabel = viewModel::dismissLastScannedLabel,
                     onExportPdf = { report ->
                         viewModel.exportReportToPdf(report) { pdfUri ->
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -417,6 +423,8 @@ fun TechDiagApp(
                     checklistProgress = checklistProgress,
                     skillLevel = skillLevel,
                     onSkillLevelChange = viewModel::setSkillLevel,
+                    equipmentMode = equipmentMode,
+                    onEquipmentModeChange = viewModel::setEquipmentMode,
                     practiceState = academyPracticeState,
                     customLessonState = customLessonState,
                     onToggleModuleCompleted = viewModel::toggleAcademyModuleCompleted,
@@ -434,6 +442,8 @@ fun TechDiagApp(
                     onSubModeChange = { workshopSubMode = it },
                     skillLevel = skillLevel,
                     onSkillLevelChange = viewModel::setSkillLevel,
+                    equipmentMode = equipmentMode,
+                    onEquipmentModeChange = viewModel::setEquipmentMode,
                     checklistProgress = checklistProgress,
                     historyReports = historyReports,
                     workshopCases = workshopCases,

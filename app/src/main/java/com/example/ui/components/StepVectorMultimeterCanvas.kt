@@ -57,6 +57,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.MeterScaleType
+import com.example.model.TechEquipmentMode
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAccent
@@ -85,8 +86,12 @@ fun StepVectorMultimeterCanvas(
     faultLcdValue: String,
     isFaultBeep: Boolean,
     modifier: Modifier = Modifier,
-    testTagPrefix: String = "step_meter"
+    testTagPrefix: String = "step_meter",
+    equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP
 ) {
+    val isBasicMeterMode = equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER
+    val activeScaleLabel = if (isBasicMeterMode) scale.standardLabel else scale.label
+    val activeScaleCode = if (isBasicMeterMode) scale.standardDialCode else scale.shortDialCode
     // 0 = Auto-alternar, 1 = Fijo Normal, 2 = Fijo Falla
     var displayMode by remember(scale, normalLcdValue, faultLcdValue) { mutableIntStateOf(0) }
     var autoShowFault by remember(scale, normalLcdValue, faultLcdValue) { mutableStateOf(false) }
@@ -164,7 +169,7 @@ fun StepVectorMultimeterCanvas(
                             }
                         }
                         .semantics {
-                            contentDescription = "Multímetro en escala ${scale.label}, mostrando $lcdReading ($lcdBadge)"
+                            contentDescription = "Multímetro en escala $activeScaleLabel, mostrando $lcdReading ($lcdBadge)"
                         }
                         .testTag("${testTagPrefix}_canvas")
                 ) {
@@ -213,7 +218,7 @@ fun StepVectorMultimeterCanvas(
 
                     // LCD Scale tag (top-left inside LCD)
                     val modeTagResult = textMeasurer.measure(
-                        text = scale.shortDialCode,
+                        text = activeScaleCode,
                         style = TextStyle(
                             color = CyanAccent,
                             fontSize = 8.5.sp,
@@ -302,10 +307,10 @@ fun StepVectorMultimeterCanvas(
                         )
 
                         val lblResult = textMeasurer.measure(
-                            text = entry.shortDialCode,
+                            text = if (isBasicMeterMode) entry.standardDialCode else entry.shortDialCode,
                             style = TextStyle(
                                 color = if (isTarget) CyanAccent else Color(0xFF94A3B8),
-                                fontSize = if (isTarget) 8.5.sp else 7.5.sp,
+                                fontSize = if (isTarget) 8.sp else 7.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = if (isTarget) FontWeight.ExtraBold else FontWeight.Medium
                             )
@@ -421,14 +426,27 @@ fun StepVectorMultimeterCanvas(
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f))
                     ) {
-                        Text(
-                            text = "PERILLA: ${scale.label}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CyanAccent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "PERILLA: $activeScaleLabel",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanAccent
+                            )
+                            if (isBasicMeterMode) {
+                                Text(
+                                    text = "🧰 MULTÍMETRO ESTÁNDAR",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = EmeraldAccent
+                                )
+                            }
+                        }
                     }
 
                     Surface(

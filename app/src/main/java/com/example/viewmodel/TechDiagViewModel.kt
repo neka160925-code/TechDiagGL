@@ -1,10 +1,15 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -19,11 +24,15 @@ import com.example.model.AppReleaseInfo
 import com.example.model.DiagnosticInput
 import com.example.model.DiagnosticReport
 import com.example.model.InterrogationMessage
+import com.example.model.LabelScanSource
 import com.example.model.PracticeEvaluationResult
 import com.example.model.SavedPracticeCase
+import com.example.model.ScannedDeviceInfo
+import com.example.model.TechEquipmentMode
 import com.example.model.TechNote
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
+import com.example.util.OfflineLabelOcrParser
 import com.example.util.PdfReportExporter
 import java.io.File
 import java.io.FileOutputStream
@@ -148,6 +157,13 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
     private val _isScanningLabel = MutableStateFlow(false)
     val isScanningLabel: StateFlow<Boolean> = _isScanningLabel.asStateFlow()
 
+    private val _lastScannedLabel = MutableStateFlow<ScannedDeviceInfo?>(null)
+    val lastScannedLabel: StateFlow<ScannedDeviceInfo?> = _lastScannedLabel.asStateFlow()
+
+    fun dismissLastScannedLabel() {
+        _lastScannedLabel.value = null
+    }
+
     private val _isExportingPdf = MutableStateFlow(false)
     val isExportingPdf: StateFlow<Boolean> = _isExportingPdf.asStateFlow()
 
@@ -155,6 +171,12 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = TechSkillLevel.APPRENTICE
+    )
+
+    val equipmentMode: StateFlow<TechEquipmentMode> = dataStore.techEquipmentModeFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = TechEquipmentMode.FULL_WORKSHOP
     )
 
     val trackedVersion: StateFlow<String> = dataStore.trackedVersionFlow.stateIn(
@@ -268,6 +290,13 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setEquipmentMode(mode: TechEquipmentMode) {
+        viewModelScope.launch {
+            dataStore.setEquipmentMode(mode)
+            _workshopFeedback.value = "Equipo activo: ${mode.shortLabel}"
+        }
+    }
+
     fun runDiagnosis() {
         val currentInput = _input.value
         val imageUri = _attachedImageUri.value
@@ -297,6 +326,7 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     attachedBitmap = bitmap,
                     similarCases = similarCases,
                     skillLevel = skillLevel.value,
+                    equipmentMode = equipmentMode.value,
                     onProgress = { streamUpdate ->
                         _aiUiState.value = DiagnosticUiState.Streaming(streamUpdate)
                     }
@@ -365,6 +395,7 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     userQuestionOrMeasurement = trimmed,
                     useWebSearch = _input.value.useWebSearch,
                     skillLevel = skillLevel.value,
+                    equipmentMode = equipmentMode.value,
                     onChunkText = { partial ->
                         _interrogationStreamingText.value = partial
                     }
@@ -617,34 +648,99 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _isScanningLabel.value = true
             try {
-                val bitmap = decodeScaledBitmap(uri)
+                val bitmap = decodeScaledBitmap(uri, maxDim = 1280)
                 if (bitmap == null) {
                     _workshopFeedback.value = "No se pudo leer la imagen capturada."
                     return@launch
                 }
-                val info = aiRepository.extractDeviceInfoFromLabel(bitmap)
-                _input.value = _input.value.copy(
-                    brand = info.brand.ifBlank { _input.value.brand },
-                    model = info.model.ifBlank { _input.value.model },
-                    motherboardRev = info.motherboardRev.ifBlank { _input.value.motherboardRev }
-                )
-                val foundSummary = listOf(info.brand, info.model, info.motherboardRev)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                _workshopFeedback.value = if (foundSummary.isNotBlank()) {
-                    "Etiqueta detectada: $foundSummary"
+
+                val info: ScannedDeviceInfo = if (isNetworkAvailable()) {
+                    try {
+                        val visionResult = aiRepository.extractDeviceInfoFromLabel(bitmap)
+                        if (visionResult.hasAnyField()) {
+                            visionResult
+                        } else {
+                            Log.w(TAG, "Gemini Vision no detectó campos; probando respaldo ML Kit OCR.")
+                            OfflineLabelOcrParser.extractFromBitmap(bitmap)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Gemini Vision falló (${e.message}); activando respaldo offline ML Kit OCR.", e)
+                        OfflineLabelOcrParser.extractFromBitmap(bitmap)
+                    }
                 } else {
-                    "No se distinguió texto de modelo en la foto."
+                    Log.i(TAG, "Sin conexión a internet; usando ML Kit Text Recognition offline.")
+                    OfflineLabelOcrParser.extractFromBitmap(bitmap)
+                }
+
+                if (info.hasAnyField()) {
+                    val current = _input.value
+                    val updatedSymptoms = mergeChargerVoltageIntoSymptoms(
+                        existingSymptoms = current.symptoms,
+                        chargerVoltage = info.chargerVoltage
+                    )
+                    _input.value = current.copy(
+                        brand = info.brand.ifBlank { current.brand },
+                        model = info.model.ifBlank { current.model },
+                        motherboardRev = info.motherboardRev.ifBlank { current.motherboardRev },
+                        symptoms = updatedSymptoms
+                    )
+                    _lastScannedLabel.value = info
+
+                    val foundParts = buildList {
+                        if (info.brand.isNotBlank()) add(info.brand)
+                        if (info.model.isNotBlank()) add(info.model)
+                        if (info.motherboardRev.isNotBlank()) add("Placa ${info.motherboardRev}")
+                        if (info.chargerVoltage.isNotBlank()) add("⚡ ${info.chargerVoltage}")
+                    }
+                    val sourcePrefix = if (info.source == LabelScanSource.GEMINI_VISION) {
+                        "✨ Gemini Vision"
+                    } else {
+                        "📡 ML Kit Offline"
+                    }
+                    _workshopFeedback.value = "$sourcePrefix: ${foundParts.joinToString(" · ")}"
+                } else {
+                    _workshopFeedback.value = "No se distinguió texto legible. Acerca el zoom, enciende la linterna o toca la pantalla para enfocar."
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error escaneando etiqueta", e)
-                _workshopFeedback.value = "No se pudo escanear la etiqueta: ${e.localizedMessage ?: "error de IA"}"
+                _workshopFeedback.value = "No se pudo escanear la etiqueta: ${e.localizedMessage ?: "error inesperado"}"
             } finally {
                 _isScanningLabel.value = false
             }
         }
+    }
+
+    private fun mergeChargerVoltageIntoSymptoms(
+        existingSymptoms: String,
+        chargerVoltage: String
+    ): String {
+        val cleanVoltage = chargerVoltage.trim()
+        if (cleanVoltage.isBlank()) return existingSymptoms
+        val chargerLine = "⚡ Cargador etiqueta: $cleanVoltage"
+        val existingTrimmed = existingSymptoms.trim()
+        if (existingTrimmed.isBlank()) return chargerLine
+        val existingLines = existingTrimmed.lines().filterNot {
+            it.trim().startsWith("⚡ Cargador etiqueta:")
+        }
+        return (listOf(chargerLine) + existingLines).joinToString("\n")
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        return runCatching {
+            val cm = getApplication<Application>()
+                .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        }.getOrDefault(false)
     }
 
     fun exportReportToPdf(report: DiagnosticReport, onReadyToShare: (Uri) -> Unit) {
@@ -689,7 +785,8 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
             try {
                 val generated = aiRepository.generateAcademyPracticeCase(
                     module = module,
-                    skillLevel = skillLevel.value
+                    skillLevel = skillLevel.value,
+                    equipmentMode = equipmentMode.value
                 )
                 dataStore.saveCachedPracticeCase(generated)
                 _academyPracticeState.value = AcademyPracticeUiState.ReadyForAnswer(
@@ -762,7 +859,8 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     module = module,
                     practiceCase = practiceCase,
                     studentAnswer = trimmed,
-                    skillLevel = skillLevel.value
+                    skillLevel = skillLevel.value,
+                    equipmentMode = equipmentMode.value
                 )
                 _academyPracticeState.value = AcademyPracticeUiState.Evaluated(
                     module = module,
@@ -823,7 +921,8 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
             try {
                 val lessonText = aiRepository.generateCustomAcademyLesson(
                     topic = trimmed,
-                    skillLevel = skillLevel.value
+                    skillLevel = skillLevel.value,
+                    equipmentMode = equipmentMode.value
                 ) { partial ->
                     _customLessonState.value = CustomLessonUiState.Generating(trimmed, partial)
                 }
@@ -907,21 +1006,73 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         _icAiLookupState.value = IcAiLookupUiState.Idle
     }
 
-    private suspend fun decodeScaledBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+    private suspend fun decodeScaledBitmap(uri: Uri, maxDim: Int = 1280): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = getApplication<Application>().contentResolver
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, boundsOpts)
             }
-            val maxDim = 1280
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@withContext null
+
             var sampleSize = 1
-            while (boundsOpts.outWidth / sampleSize > maxDim || boundsOpts.outHeight / sampleSize > maxDim) {
+            while (boundsOpts.outWidth / (sampleSize * 2) >= maxDim &&
+                boundsOpts.outHeight / (sampleSize * 2) >= maxDim
+            ) {
                 sampleSize *= 2
             }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            resolver.openInputStream(uri)?.use { stream ->
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val rawBitmap = resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@withContext null
+
+            // Respect EXIF orientation so rotated photos from camera or gallery are upright for Vision & OCR
+            val rotationDegrees = runCatching {
+                resolver.openInputStream(uri)?.use { exifStream ->
+                    when (ExifInterface(exifStream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            }.getOrDefault(0f)
+
+            val orientedBitmap = if (rotationDegrees != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                val rotated = Bitmap.createBitmap(
+                    rawBitmap,
+                    0,
+                    0,
+                    rawBitmap.width,
+                    rawBitmap.height,
+                    matrix,
+                    true
+                )
+                if (rotated !== rawBitmap) rawBitmap.recycle()
+                rotated
+            } else {
+                rawBitmap
+            }
+
+            // Exact downscale to maximum 1280 px on longest side to optimize upload speed while preserving tiny label sharpness
+            val longest = maxOf(orientedBitmap.width, orientedBitmap.height)
+            if (longest > maxDim) {
+                val scale = maxDim.toFloat() / longest.toFloat()
+                val targetW = (orientedBitmap.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (orientedBitmap.height * scale).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(orientedBitmap, targetW, targetH, true)
+                if (scaled !== orientedBitmap) orientedBitmap.recycle()
+                scaled
+            } else {
+                orientedBitmap
             }
         }.getOrNull()
     }

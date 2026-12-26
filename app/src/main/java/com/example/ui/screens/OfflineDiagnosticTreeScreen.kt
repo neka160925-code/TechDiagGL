@@ -58,8 +58,11 @@ import com.example.data.DiagnosticTreeTutorData
 import com.example.data.OfflineDiagnosticTreeData
 import com.example.data.SchematicGlossaryData
 import com.example.model.SchematicTermDef
+import com.example.model.TechEquipmentMode
 import com.example.model.TechSkillLevel
+import com.example.ui.components.BasicToolsThreePhaseProtocolCard
 import com.example.ui.components.CircularStepBadge
+import com.example.ui.components.EquipmentModeSelectorBar
 import com.example.ui.components.InteractiveShortCircuitHuntCard
 import com.example.ui.components.SchematicTermPopupDialog
 import com.example.ui.components.TechMonospaceBadge
@@ -95,6 +98,8 @@ private data class TreeHistoryStep(
 fun OfflineDiagnosticTreeScreen(
     skillLevel: TechSkillLevel,
     onSkillLevelChange: (TechSkillLevel) -> Unit,
+    equipmentMode: TechEquipmentMode,
+    onEquipmentModeChange: (TechEquipmentMode) -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -124,12 +129,28 @@ fun OfflineDiagnosticTreeScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Interruptor 🌱 Modo Aprendiz / ⚡ Modo Técnico
+            // 1. Interruptor 🌱 Modo Aprendiz / ⚡ Modo Técnico + Selector Global de Equipo
             item {
                 TutorModeToggleBar(
                     skillLevel = skillLevel,
                     onSkillLevelChange = onSkillLevelChange
                 )
+            }
+
+            item {
+                EquipmentModeSelectorBar(
+                    equipmentMode = equipmentMode,
+                    onEquipmentModeChange = onEquipmentModeChange
+                )
+            }
+
+            if (equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER) {
+                item(key = "tree_basic_tools_protocol") {
+                    BasicToolsThreePhaseProtocolCard(
+                        skillLevel = skillLevel,
+                        initiallyExpanded = false
+                    )
+                }
             }
 
             // 2. Cabecera del Diagnóstico Guiado + Controles Atrás/Reiniciar
@@ -229,6 +250,7 @@ fun OfflineDiagnosticTreeScreen(
                                 stepNumber = history.size + 1,
                                 node = node,
                                 skillLevel = skillLevel,
+                                equipmentMode = equipmentMode,
                                 checkedState = localChecks,
                                 onToggleCheck = { id, checked -> localChecks[id] = checked },
                                 onAcronymClick = openAcronymPopup,
@@ -245,6 +267,7 @@ fun OfflineDiagnosticTreeScreen(
                             GuidedOutcomeVisualCard(
                                 node = node,
                                 skillLevel = skillLevel,
+                                equipmentMode = equipmentMode,
                                 checkedState = localChecks,
                                 onToggleCheck = { id, checked -> localChecks[id] = checked },
                                 onAcronymClick = openAcronymPopup,
@@ -332,6 +355,7 @@ private fun GuidedQuestionVisualCard(
     stepNumber: Int,
     node: DiagnosticQuestionNode,
     skillLevel: TechSkillLevel,
+    equipmentMode: TechEquipmentMode,
     checkedState: Map<String, Boolean>,
     onToggleCheck: (String, Boolean) -> Unit,
     onAcronymClick: (String) -> Unit,
@@ -382,7 +406,8 @@ private fun GuidedQuestionVisualCard(
             checkedState = checkedState,
             onToggleCheck = onToggleCheck,
             onAcronymClick = onAcronymClick,
-            showSmdVisualCard = true
+            showSmdVisualCard = true,
+            equipmentMode = equipmentMode
         )
 
         // Botones de decisión SÍ / NO tras completar el checklist
@@ -447,6 +472,7 @@ private fun GuidedQuestionVisualCard(
 private fun GuidedOutcomeVisualCard(
     node: DiagnosticOutcomeNode,
     skillLevel: TechSkillLevel,
+    equipmentMode: TechEquipmentMode,
     checkedState: Map<String, Boolean>,
     onToggleCheck: (String, Boolean) -> Unit,
     onAcronymClick: (String) -> Unit,
@@ -516,7 +542,8 @@ private fun GuidedOutcomeVisualCard(
             checkedState = checkedState,
             onToggleCheck = onToggleCheck,
             onAcronymClick = onAcronymClick,
-            showSmdVisualCard = true
+            showSmdVisualCard = true,
+            equipmentMode = equipmentMode
         )
 
         // Si el diagnóstico final es un corto, ofrecer mini-simulador interactivo de caza de corto

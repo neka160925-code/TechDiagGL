@@ -14,12 +14,14 @@ enum class MeterScaleType(
     val label: String,
     val shortDialCode: String,
     val dialAngleDeg: Float,
-    val powerMustBeOff: Boolean
+    val powerMustBeOff: Boolean,
+    val standardLabel: String = label,
+    val standardDialCode: String = shortDialCode
 ) {
-    V_DC_20V("V⎓ 20V", "V⎓", -135f, false),
-    CONTINUITY("Continuidad 🔊", "🔊", -90f, true),
-    DIODE("Diodo ->|-", "->|-", -45f, true),
-    OHMS("Ohmios Ω", "Ω", 0f, true)
+    V_DC_20V("V⎓ 20V", "V⎓", -135f, false, "20V⎓ DC", "20V⎓"),
+    CONTINUITY("Continuidad 🔊", "🔊", -90f, true, "Continuidad 🔊", "🔊"),
+    DIODE("Diodo ->|-", "->|-", -45f, true, "Diodo ->|-", "->|-"),
+    OHMS("Ohmios Ω", "Ω", 0f, true, "Ohmios 200 Ω", "200Ω")
 }
 
 /**
