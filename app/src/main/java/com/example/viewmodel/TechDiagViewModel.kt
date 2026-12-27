@@ -15,6 +15,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.ai.DiagnosticAiRepository
 import com.example.ai.DiagnosticStreamUpdate
+import com.example.ai.GeminiApiException
+import com.example.ai.GeminiRestClient
 import com.example.data.GitHubReleaseChecker
 import com.example.data.OfflineAcademyData
 import com.example.data.OfflineAcademyPracticeCases
@@ -123,10 +125,34 @@ sealed interface IcAiLookupUiState {
     data class Error(val query: String, val message: String) : IcAiLookupUiState
 }
 
+sealed interface SchematicAiUiState {
+    data object Idle : SchematicAiUiState
+    data class Analyzing(
+        val pageNumber: Int,
+        val isCroppedRegion: Boolean,
+        val partialText: String
+    ) : SchematicAiUiState
+    data class Ready(
+        val pageNumber: Int,
+        val isCroppedRegion: Boolean,
+        val explanationText: String
+    ) : SchematicAiUiState
+    data class Error(val message: String) : SchematicAiUiState
+}
+
 class TechDiagViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dataStore = WorkshopDataStore(application.applicationContext)
-    private val aiRepository = DiagnosticAiRepository()
+
+    val userGeminiApiKey: StateFlow<String> = dataStore.userGeminiApiKeyFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ""
+    )
+
+    private val aiRepository = DiagnosticAiRepository(
+        userApiKeyProvider = { userGeminiApiKey.value }
+    )
     private val releaseChecker = GitHubReleaseChecker()
 
     init {
@@ -153,6 +179,9 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
 
     private val _icAiLookupState = MutableStateFlow<IcAiLookupUiState>(IcAiLookupUiState.Idle)
     val icAiLookupState: StateFlow<IcAiLookupUiState> = _icAiLookupState.asStateFlow()
+
+    private val _schematicAiState = MutableStateFlow<SchematicAiUiState>(SchematicAiUiState.Idle)
+    val schematicAiState: StateFlow<SchematicAiUiState> = _schematicAiState.asStateFlow()
 
     private val _isScanningLabel = MutableStateFlow(false)
     val isScanningLabel: StateFlow<Boolean> = _isScanningLabel.asStateFlow()
@@ -294,6 +323,23 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             dataStore.setEquipmentMode(mode)
             _workshopFeedback.value = "Equipo activo: ${mode.shortLabel}"
+        }
+    }
+
+    fun saveUserGeminiApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = WorkshopDataStore.sanitizeApiKey(rawKey)
+            dataStore.setUserGeminiApiKey(cleaned)
+            _workshopFeedback.value = if (cleaned.isNotEmpty()) {
+                "API Key de Gemini guardada y limpiada correctamente."
+            } else {
+                val hasBuildKey = GeminiRestClient.resolveEffectiveApiKey("").isConfigured
+                if (hasBuildKey) {
+                    "Clave personalizada borrada (usando clave preconfigurada)."
+                } else {
+                    "API Key eliminada. Pega una clave en Ajustes para usar la IA."
+                }
+            }
         }
     }
 
@@ -654,6 +700,7 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
+                var missingKeyNote = false
                 val info: ScannedDeviceInfo = if (isNetworkAvailable()) {
                     try {
                         val visionResult = aiRepository.extractDeviceInfoFromLabel(bitmap)
@@ -666,6 +713,9 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (e is GeminiApiException && e.requiresSettingsKey) {
+                            missingKeyNote = true
+                        }
                         Log.w(TAG, "Gemini Vision falló (${e.message}); activando respaldo offline ML Kit OCR.", e)
                         OfflineLabelOcrParser.extractFromBitmap(bitmap)
                     }
@@ -694,12 +744,14 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
                         if (info.motherboardRev.isNotBlank()) add("Placa ${info.motherboardRev}")
                         if (info.chargerVoltage.isNotBlank()) add("⚡ ${info.chargerVoltage}")
                     }
-                    val sourcePrefix = if (info.source == LabelScanSource.GEMINI_VISION) {
-                        "✨ Gemini Vision"
-                    } else {
-                        "📡 ML Kit Offline"
+                    val sourcePrefix = when {
+                        info.source == LabelScanSource.GEMINI_VISION -> "✨ Gemini Vision"
+                        missingKeyNote -> "📡 ML Kit Offline (pega tu API Key en Ajustes para Gemini Vision)"
+                        else -> "📡 ML Kit Offline"
                     }
                     _workshopFeedback.value = "$sourcePrefix: ${foundParts.joinToString(" · ")}"
+                } else if (missingKeyNote) {
+                    _workshopFeedback.value = "Falta configurar tu API Key gratuita de Gemini en Ajustes (ML Kit offline no detectó texto)."
                 } else {
                     _workshopFeedback.value = "No se distinguió texto legible. Acerca el zoom, enciende la linterna o toca la pantalla para enfocar."
                 }
@@ -1004,6 +1056,75 @@ class TechDiagViewModel(application: Application) : AndroidViewModel(application
 
     fun clearIcAiLookup() {
         _icAiLookupState.value = IcAiLookupUiState.Idle
+    }
+
+    fun analyzeSchematicPageWithAi(
+        bitmap: Bitmap,
+        pageNumber: Int,
+        totalPages: Int,
+        documentName: String,
+        isCroppedRegion: Boolean
+    ) {
+        viewModelScope.launch {
+            _schematicAiState.value = SchematicAiUiState.Analyzing(
+                pageNumber = pageNumber,
+                isCroppedRegion = isCroppedRegion,
+                partialText = ""
+            )
+            try {
+                val optimizedBitmap = withContext(Dispatchers.IO) {
+                    val maxDim = 1280
+                    val longest = maxOf(bitmap.width, bitmap.height)
+                    if (longest > maxDim) {
+                        val scale = maxDim.toFloat() / longest.toFloat()
+                        Bitmap.createScaledBitmap(
+                            bitmap,
+                            (bitmap.width * scale).toInt().coerceAtLeast(1),
+                            (bitmap.height * scale).toInt().coerceAtLeast(1),
+                            true
+                        )
+                    } else {
+                        bitmap
+                    }
+                }
+                val result = aiRepository.explainSchematicPageStream(
+                    bitmap = optimizedBitmap,
+                    pageNumber = pageNumber,
+                    totalPages = totalPages,
+                    documentName = documentName,
+                    isCroppedRegion = isCroppedRegion,
+                    skillLevel = skillLevel.value,
+                    equipmentMode = equipmentMode.value
+                ) { partial ->
+                    _schematicAiState.value = SchematicAiUiState.Analyzing(
+                        pageNumber = pageNumber,
+                        isCroppedRegion = isCroppedRegion,
+                        partialText = partial
+                    )
+                }
+                _schematicAiState.value = SchematicAiUiState.Ready(
+                    pageNumber = pageNumber,
+                    isCroppedRegion = isCroppedRegion,
+                    explanationText = result
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "Timeout analizando esquemático PDF con Gemini Vision", e)
+                _schematicAiState.value = SchematicAiUiState.Error(
+                    "El análisis superó el tiempo límite. Haz zoom sobre un bloque más pequeño e inténtalo de nuevo."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error analizando página de esquemático PDF", e)
+                _schematicAiState.value = SchematicAiUiState.Error(
+                    e.localizedMessage ?: "No se pudo analizar esta página del esquemático con Gemini Vision."
+                )
+            }
+        }
+    }
+
+    fun clearSchematicAiAnalysis() {
+        _schematicAiState.value = SchematicAiUiState.Idle
     }
 
     private suspend fun decodeScaledBitmap(uri: Uri, maxDim: Int = 1280): Bitmap? = withContext(Dispatchers.IO) {

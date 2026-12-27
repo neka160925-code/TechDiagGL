@@ -611,7 +611,7 @@ fun PowerSupplyAnalyzerScreen(
                                 }
                             }
                             is PowerSupplyAiUiState.Error -> {
-                                Text(aiState.message, style = MaterialTheme.typography.bodySmall, color = CoralError)
+                                com.example.ui.components.ApiKeyErrorBanner(message = aiState.message)
                             }
                         }
                     }

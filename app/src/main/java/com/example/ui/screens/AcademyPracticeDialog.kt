@@ -320,11 +320,7 @@ internal fun AcademyPracticeDialog(
                     }
 
                     is AcademyPracticeUiState.Error -> {
-                        Text(
-                            text = state.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CoralError
-                        )
+                        com.example.ui.components.ApiKeyErrorBanner(message = state.message)
                         OutlinedButton(
                             onClick = { onRequestNewAiCase(activeModule) },
                             modifier = Modifier.fillMaxWidth()

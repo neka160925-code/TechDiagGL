@@ -746,11 +746,7 @@ private fun CustomLessonGeneratorCard(
                 }
 
                 is CustomLessonUiState.Error -> {
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CoralError
-                    )
+                    com.example.ui.components.ApiKeyErrorBanner(message = state.message)
                 }
             }
         }

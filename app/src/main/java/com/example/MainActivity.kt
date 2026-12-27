@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomIn
@@ -72,6 +73,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,7 +96,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ai.GeminiRestClient
 import com.example.data.GitHubReleaseChecker
+import com.example.ui.components.ApiKeySettingsDialog
+import com.example.ui.components.LocalOpenApiKeySettings
 import com.example.ui.screens.AcademyScreen
 import com.example.ui.screens.DiagnosticLabScreen
 import com.example.ui.screens.EncyclopediaScreen
@@ -196,11 +201,17 @@ fun TechDiagApp(
     val customLessonState by viewModel.customLessonState.collectAsStateWithLifecycle()
     val powerSupplyAiState by viewModel.powerSupplyAiState.collectAsStateWithLifecycle()
     val icAiLookupState by viewModel.icAiLookupState.collectAsStateWithLifecycle()
+    val schematicAiState by viewModel.schematicAiState.collectAsStateWithLifecycle()
     val isScanningLabel by viewModel.isScanningLabel.collectAsStateWithLifecycle()
     val lastScannedLabel by viewModel.lastScannedLabel.collectAsStateWithLifecycle()
     val isExportingPdf by viewModel.isExportingPdf.collectAsStateWithLifecycle()
+    val userGeminiApiKey by viewModel.userGeminiApiKey.collectAsStateWithLifecycle()
+    val hasConfiguredApiKey = remember(userGeminiApiKey) {
+        GeminiRestClient.resolveEffectiveApiKey(userGeminiApiKey).isConfigured
+    }
 
     var showSmdMagnifier by remember { mutableStateOf(false) }
+    var showApiKeySettings by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -220,6 +231,9 @@ fun TechDiagApp(
         }
     }
 
+    CompositionLocalProvider(
+        LocalOpenApiKeySettings provides { showApiKeySettings = true }
+    ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = SlateBg,
@@ -287,6 +301,16 @@ fun TechDiagApp(
                                 color = EmeraldAccent,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
+                            )
+                        }
+                        IconButton(
+                            onClick = { showApiKeySettings = true },
+                            modifier = Modifier.testTag("open_api_key_settings_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "Ajustes de API Key de Gemini",
+                                tint = if (hasConfiguredApiKey) CyanAccent else AmberAccent
                             )
                         }
                         IconButton(
@@ -370,6 +394,10 @@ fun TechDiagApp(
                         workshopSubMode = 3
                         selectedTabIndex = MainTab.WORKSHOP.ordinal
                     },
+                    onOpenSchematicViewer = {
+                        workshopSubMode = 7
+                        selectedTabIndex = MainTab.WORKSHOP.ordinal
+                    },
                     onBrandChange = viewModel::updateBrand,
                     onModelChange = viewModel::updateModel,
                     onMotherboardChange = viewModel::updateMotherboardRev,
@@ -444,12 +472,15 @@ fun TechDiagApp(
                     onSkillLevelChange = viewModel::setSkillLevel,
                     equipmentMode = equipmentMode,
                     onEquipmentModeChange = viewModel::setEquipmentMode,
+                    suggestedBoardCode = input.motherboardRev.trim()
+                        .ifBlank { "${input.brand.trim()} ${input.model.trim()}".trim() },
                     checklistProgress = checklistProgress,
                     historyReports = historyReports,
                     workshopCases = workshopCases,
                     techNotes = techNotes,
                     powerSupplyAiState = powerSupplyAiState,
                     icAiLookupState = icAiLookupState,
+                    schematicAiState = schematicAiState,
                     onToggleChecklistStep = viewModel::toggleChecklistStep,
                     onResetChecklist = viewModel::resetChecklist,
                     onOpenReport = { report ->
@@ -466,6 +497,8 @@ fun TechDiagApp(
                     onClearPowerAi = viewModel::clearPowerSupplyAi,
                     onLookupIcWithAi = viewModel::lookupIcWithAi,
                     onClearIcAiLookup = viewModel::clearIcAiLookup,
+                    onAnalyzeSchematicBitmap = viewModel::analyzeSchematicPageWithAi,
+                    onClearSchematicAi = viewModel::clearSchematicAiAnalysis,
                     onShowToast = showToast
                 )
             }
@@ -475,6 +508,15 @@ fun TechDiagApp(
     if (showSmdMagnifier) {
         SmdMagnifierDialog(
             onDismiss = { showSmdMagnifier = false },
+            onShowToast = showToast
+        )
+    }
+
+    if (showApiKeySettings) {
+        ApiKeySettingsDialog(
+            savedUserKey = userGeminiApiKey,
+            onSaveApiKey = viewModel::saveUserGeminiApiKey,
+            onDismiss = { showApiKeySettings = false },
             onShowToast = showToast
         )
     }
@@ -489,6 +531,7 @@ fun TechDiagApp(
             onMarkInstalled = viewModel::markVersionInstalled,
             onShowToast = showToast
         )
+    }
     }
 }
 

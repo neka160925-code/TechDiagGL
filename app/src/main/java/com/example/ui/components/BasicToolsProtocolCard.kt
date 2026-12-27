@@ -4,22 +4,32 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,10 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.MeasurementGuideStep
@@ -176,9 +189,9 @@ fun EquipmentModeSelectorBar(
 
             Text(
                 text = if (isBasic) {
-                    "Guías, multímetro y Gemini IA adaptados: solo escalas 20V⎓, 🔊, ->|- y 200 Ω + cargador original (sin pedir mA de fuente ni osciloscopio)."
+                    "Guías, multímetro y Gemini IA adaptados: solo escalas 20V⎓, 🔊, ->|- y 200 Ω + cargador original."
                 } else {
-                    "Incluye fuente de laboratorio (mA/A), inyección controlada, osciloscopio y análisis avanzado completo."
+                    "Incluye fuente de laboratorio (mA/A), inyección controlada, osciloscopio y análisis avanzado."
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = activeAccent
@@ -187,11 +200,20 @@ fun EquipmentModeSelectorBar(
     }
 }
 
+private data class PhaseResultActionSpec(
+    val normalLcd: String,
+    val faultLcd: String,
+    val normalActionLine1: String,
+    val normalActionLine2: String,
+    val faultActionLine1: String,
+    val faultActionLine2: String
+)
+
 /**
- * Protocolo práctico de 3 Fases para el modo "🧰 Solo Multímetro + Cargador":
- * - Fase 1: Inspección Visual y Medición en Frío (Sin energía)
- * - Fase 2: Seguimiento de Voltajes en Caliente (Con cargador original conectado)
- * - Fase 3: Detección Segura de Cortos Sin Fuente de Banco (200 Ω + Step-Down máx 1.2V/1.2A + alerta crítica CPU/RAM)
+ * Guía Gráfica Interactiva en Canvas para "🧰 Protocolo de 3 Fases · Solo Multímetro + Cargador":
+ * 1. Mapa Visual Interactivo horizontal conectado (Fase 1 ➔ Fase 2 ➔ Fase 3)
+ * 2. Ilustración Canvas en vivo por fase con Multímetro Vectorial integrado
+ * 3. Tarjeta "Qué ves en tu multímetro" con botones ✅ Lectura Normal vs ❌ Lectura con Falla y acción en 2 líneas
  */
 @Composable
 fun BasicToolsThreePhaseProtocolCard(
@@ -200,19 +222,92 @@ fun BasicToolsThreePhaseProtocolCard(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(initiallyExpanded) }
-    var selectedPhase by remember { mutableIntStateOf(0) }
+    var selectedPhase by remember { mutableIntStateOf(0) } // 0=Fase 1, 1=Fase 2, 2=Fase 3
+    var phase1UseDiode by remember { mutableStateOf(true) }
+    var phase2StageIndex by remember { mutableIntStateOf(0) } // 0=Jack 19V, 1=MOSFET, 2=3.3/5V, 3=BIOS Pin 8
+    var isFaultSelected by remember(selectedPhase, phase1UseDiode, phase2StageIndex) { mutableStateOf(false) }
+
     val isApprentice = skillLevel == TechSkillLevel.APPRENTICE
+
+    val resultSpec = remember(selectedPhase, phase1UseDiode, phase2StageIndex, isApprentice) {
+        when (selectedPhase) {
+            0 -> if (phase1UseDiode) {
+                PhaseResultActionSpec(
+                    normalLcd = "0.415 V",
+                    faultLcd = "0.002 V",
+                    normalActionLine1 = "Sin corto en bobinas ni capacitores principales.",
+                    normalActionLine2 = "Avanza a Fase 2 y conecta el cargador original.",
+                    faultActionLine1 = "Corto directo a tierra detectado (NO conectes cargador).",
+                    faultActionLine2 = "Pasa a Fase 3 para ubicar el capacitor culpable en 200 Ω."
+                )
+            } else {
+                PhaseResultActionSpec(
+                    normalLcd = "OL (No pita)",
+                    faultLcd = "00.4Ω 🔊",
+                    normalActionLine1 = "Línea libre de corto franco a tierra.",
+                    normalActionLine2 = "Avanza a Fase 2 para seguir voltajes con el cargador.",
+                    faultActionLine1 = "Pitido fijo a tierra en riel de entrada o 3.3V/5V.",
+                    faultActionLine2 = "NO energices la placa: salta directo a Fase 3 (Cortos)."
+                )
+            }
+            1 -> when (phase2StageIndex) {
+                0 -> PhaseResultActionSpec(
+                    normalLcd = "19.04 V",
+                    faultLcd = "0.00 V",
+                    normalActionLine1 = "El cargador entrega voltaje limpio al jack DC.",
+                    normalActionLine2 = "Toca MOSFETs en el mapa para medir el siguiente salto.",
+                    faultActionLine1 = "Sin 19V en el jack o el cargador se apaga por protección.",
+                    faultActionLine2 = "Prueba otro cargador o vuelve a Fase 1 a medir corto en entrada."
+                )
+                1 -> PhaseResultActionSpec(
+                    normalLcd = "19.02 V",
+                    faultLcd = "0.00 V",
+                    normalActionLine1 = "MOSFETs de entrada abiertos y alimentando la línea B+.",
+                    normalActionLine2 = "Toca 3.3/5V ALW en el mapa para validar fuentes standby.",
+                    faultActionLine1 = if (isApprentice) "Los 19V entran al primer MOSFET pero no cruzan." else "PQ1/PQ2 bloqueados: revisa Gate (ACDRV ~24V) e IC Charger.",
+                    faultActionLine2 = "Desconecta cargador y mide MOSFETs en Diodo (->|-) o corto en B+."
+                )
+                2 -> PhaseResultActionSpec(
+                    normalLcd = "3.32 V",
+                    faultLcd = "0.00 V",
+                    normalActionLine1 = "Fuentes 3.3V y 5V Always activas y listas para arranque.",
+                    normalActionLine2 = "Toca BIOS Pin 8 en el mapa para verificar el arranque.",
+                    faultActionLine1 = "Falta 3.3V o 5V en bobinas principales de standby.",
+                    faultActionLine2 = "Revisa en frío (Fase 1) si PL3/PL5 tienen corto a tierra."
+                )
+                else -> PhaseResultActionSpec(
+                    normalLcd = "3.30 V",
+                    faultLcd = "0.00 V",
+                    normalActionLine1 = "Chip BIOS alimentado: verifica botón de encendido (3.3V ➔ 0V).",
+                    normalActionLine2 = "Si no da video al encender, sospecha BIOS corrupta o RAM.",
+                    faultActionLine1 = "Pin 8 del BIOS sin voltaje: la placa no puede leer el arranque.",
+                    faultActionLine2 = "Comprueba resistencia/pista desde 3.3V ALW hacia Pin 8 BIOS."
+                )
+            }
+            else -> PhaseResultActionSpec(
+                normalLcd = "> 50 Ω",
+                faultLcd = "00.3 Ω",
+                normalActionLine1 = "Impedancia recuperada tras retirar el componente dañado.",
+                normalActionLine2 = "Reemplaza la pieza y verifica voltajes en Fase 2 (20V⎓).",
+                faultActionLine1 = "Mide 3 capacitores en 200 Ω: el valor más bajo señala la zona.",
+                faultActionLine2 = "Step-Down máx 1.2V/1.2A solo en puntos verdes (NUNCA 19V/5V en CPU/RAM)."
+            )
+        }
+    }
+
+    val activeLcd = if (isFaultSelected) resultSpec.faultLcd else resultSpec.normalLcd
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = SlateCard,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.52f))
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f))
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Cabecera compacta desplegable
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -229,20 +324,20 @@ fun BasicToolsThreePhaseProtocolCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "🧰 Protocolo de 3 Fases · Solo Multímetro + Cargador",
+                        text = "🧰 Protocolo Visual · Solo Multímetro + Cargador",
                         style = MaterialTheme.typography.titleSmall,
                         color = CyanAccent,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Diagnóstico completo sin fuente de laboratorio ni osciloscopio",
+                        text = "Mapa interactivo de 3 fases en Canvas + multímetro en vivo",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Contraer protocolo" else "Expandir protocolo",
+                    contentDescription = if (expanded) "Contraer protocolo visual" else "Expandir protocolo visual",
                     tint = CyanAccent
                 )
             }
@@ -251,346 +346,429 @@ fun BasicToolsThreePhaseProtocolCard(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = SlateBorder)
 
-                    // Selector de las 3 fases
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PhaseTabChip(
-                            label = "❄️ Fase 1\nEn Frío",
-                            selected = selectedPhase == 0,
-                            accentColor = CyanAccent,
-                            onClick = { selectedPhase = 0 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("basic_protocol_phase_1")
-                        )
-                        PhaseTabChip(
-                            label = "⚡ Fase 2\nEn Caliente",
-                            selected = selectedPhase == 1,
-                            accentColor = EmeraldAccent,
-                            onClick = { selectedPhase = 1 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("basic_protocol_phase_2")
-                        )
-                        PhaseTabChip(
-                            label = "🛡️ Fase 3\nCortos",
-                            selected = selectedPhase == 2,
-                            accentColor = AmberAccent,
-                            onClick = { selectedPhase = 2 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("basic_protocol_phase_3")
-                        )
+                    // 1. MAPA VISUAL INTERACTIVO DE LAS 3 FASES (Selector Gráfico Horizontal Conectado)
+                    ConnectedThreePhaseVisualMap(
+                        selectedPhase = selectedPhase,
+                        onSelectPhase = { selectedPhase = it }
+                    )
+
+                    // Controles rápidos táctiles específicos de la fase activa
+                    when (selectedPhase) {
+                        0 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = phase1UseDiode,
+                                    onClick = { phase1UseDiode = true },
+                                    label = { Text("Perilla: Diodo ->|-", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyanAccent,
+                                        selectedLabelColor = SlateBg,
+                                        containerColor = SlateBg,
+                                        labelColor = TextSecondary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("phase1_scale_diode_chip")
+                                )
+                                FilterChip(
+                                    selected = !phase1UseDiode,
+                                    onClick = { phase1UseDiode = false },
+                                    label = { Text("Perilla: Pitido 🔊", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AmberAccent,
+                                        selectedLabelColor = SlateBg,
+                                        containerColor = SlateBg,
+                                        labelColor = TextSecondary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("phase1_scale_continuity_chip")
+                                )
+                            }
+
+                            PhaseOneColdBoardCanvas(
+                                useDiodeScale = phase1UseDiode,
+                                isFaultReading = isFaultSelected,
+                                lcdValue = activeLcd
+                            )
+                        }
+
+                        1 -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    0 to "1) Jack 19V",
+                                    1 to "2) MOSFETs",
+                                    2 to "3) 3.3V/5V",
+                                    3 to "4) BIOS Pin 8"
+                                ).forEach { (idx, lbl) ->
+                                    FilterChip(
+                                        selected = phase2StageIndex == idx,
+                                        onClick = { phase2StageIndex = idx },
+                                        label = { Text(lbl, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = EmeraldAccent,
+                                            selectedLabelColor = SlateBg,
+                                            containerColor = SlateBg,
+                                            labelColor = TextSecondary
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("phase2_stage_chip_$idx")
+                                    )
+                                }
+                            }
+
+                            PhaseTwoHotVoltageFlowCanvas(
+                                selectedStageIndex = phase2StageIndex,
+                                onSelectStage = { phase2StageIndex = it },
+                                isFaultReading = isFaultSelected,
+                                lcdValue = activeLcd
+                            )
+                        }
+
+                        else -> {
+                            PhaseThreeShortIsolationCanvas(
+                                isFaultReading = isFaultSelected,
+                                lcdValue = activeLcd
+                            )
+                        }
                     }
 
-                    when (selectedPhase) {
-                        0 -> PhaseOneColdMeasurementsContent(isApprentice = isApprentice)
-                        1 -> PhaseTwoHotVoltageTraceContent(isApprentice = isApprentice)
-                        else -> PhaseThreeSafeShortDetectionContent(isApprentice = isApprentice)
-                    }
+                    // 2. TARJETA DE RESULTADO VISUAL "Qué ves en tu multímetro"
+                    MultimeterResultVisualCard(
+                        spec = resultSpec,
+                        isFaultSelected = isFaultSelected,
+                        onSelectResult = { isFaultSelected = it },
+                        quickNextLabel = when {
+                            selectedPhase == 0 && !isFaultSelected -> "Ir a Fase 2 ⚡"
+                            selectedPhase == 0 && isFaultSelected -> "Ir a Fase 3 🛡️"
+                            selectedPhase == 1 && !isFaultSelected && phase2StageIndex < 3 -> "Siguiente salto ➔"
+                            selectedPhase == 1 && isFaultSelected -> "Revisar en Fase 1 / 3"
+                            selectedPhase == 2 && !isFaultSelected -> "Probar en Fase 2 ⚡"
+                            else -> null
+                        },
+                        onQuickNext = {
+                            when {
+                                selectedPhase == 0 && !isFaultSelected -> selectedPhase = 1
+                                selectedPhase == 0 && isFaultSelected -> selectedPhase = 2
+                                selectedPhase == 1 && !isFaultSelected && phase2StageIndex < 3 -> phase2StageIndex += 1
+                                selectedPhase == 1 && isFaultSelected -> selectedPhase = 0
+                                selectedPhase == 2 && !isFaultSelected -> selectedPhase = 1
+                            }
+                        }
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Mapa Gráfico Horizontal de las 3 Fases conectadas por trazos luminosos.
+ */
 @Composable
-private fun PhaseTabChip(
-    label: String,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun ConnectedThreePhaseVisualMap(
+    selectedPhase: Int,
+    onSelectPhase: (Int) -> Unit
 ) {
-    Surface(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        color = if (selected) accentColor.copy(alpha = 0.2f) else SlateBg,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) accentColor else LabCodeBorder
-        )
+    val phases = listOf(
+        Triple(0, "❄️ Fase 1", "En Frío"),
+        Triple(1, "⚡ Fase 2", "En Caliente"),
+        Triple(2, "🛡️ Fase 3", "Cortos")
+    )
+    val accents = listOf(CyanAccent, EmeraldAccent, AmberAccent)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SlateBg)
+            .padding(horizontal = 8.dp, vertical = 10.dp)
     ) {
-        Box(
+        // Connecting horizontal circuit tracks behind the 3 phase nodes
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center
+                .height(28.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 13.dp)
         ) {
-            Text(
-                text = label,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) accentColor else TextSecondary,
-                lineHeight = 14.sp
+            val y = size.height / 2f
+            val x1 = size.width * 0.17f
+            val x2 = size.width * 0.50f
+            val x3 = size.width * 0.83f
+
+            drawLine(
+                color = if (selectedPhase >= 1) CyanAccent else SlateBorder,
+                start = Offset(x1, y),
+                end = Offset(x2, y),
+                strokeWidth = 5f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = if (selectedPhase >= 2) EmeraldAccent else SlateBorder,
+                start = Offset(x2, y),
+                end = Offset(x3, y),
+                strokeWidth = 5f,
+                cap = StrokeCap.Round
             )
         }
-    }
-}
 
-@Composable
-private fun PhaseOneColdMeasurementsContent(isApprentice: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            color = SlateBg,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
         ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "FASE 1 — INSPECCIÓN VISUAL Y MEDICIÓN EN FRÍO (SIN ENERGÍA)",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = CyanAccent
-                )
-                Text(
-                    text = "Desconecta cargador y batería principal antes de tocar la placa.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AmberAccent,
-                    fontWeight = FontWeight.Bold
-                )
-                ProtocolStepRow(
-                    badge = "1 · OJO",
-                    title = "Inspección visual y olfativa",
-                    detail = if (isApprentice) {
-                        "Busca con buena luz capacitores café agrietados, manchas oscuras, óxido verdoso o chips con un puntito quemado."
-                    } else {
-                        "Revisar MLCC fracturados en riel B+, corrosión en IC Charger/EC, pistas abiertas y soldaduras frías en jack DC."
-                    },
-                    accent = CyanAccent
-                )
-                ProtocolStepRow(
-                    badge = "2 · 🔊 / 200Ω",
-                    title = "Impedancia a tierra en bobinas (PL) y entrada B+",
-                    detail = "Punta negra ⚫ a chasis metálico (GND) y roja 🔴 en cada bobina. Si pita y marca < 5 Ω en entrada 19V o 3.3V/5V = corto franco. (En CPU/GPU es normal leer 3–25 Ω).",
-                    accent = CyanAccent
-                )
-                ProtocolStepRow(
-                    badge = "3 · ->|-",
-                    title = "Modo Diodo inverso (Roja a GND, Negra al punto)",
-                    detail = "Compara la caída de tensión en rieles: B+ normal ~0.400–0.550 V; 3.3V/5V ALW ~0.280–0.450 V. Lectura 0.000–0.015 V confirma corto directo a tierra.",
-                    accent = EmeraldAccent
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhaseTwoHotVoltageTraceContent(isApprentice: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            color = SlateBg,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.42f))
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "FASE 2 — SEGUIMIENTO DE VOLTAJES EN CALIENTE (CARGADOR ORIGINAL)",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = EmeraldAccent
-                )
-                Text(
-                    text = "Escala fija: Voltaje DC 20V⎓ · Punta Negra ⚫ fija en chasis metálico (GND) · Solo si Fase 1 NO detectó corto en 19V.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CyanAccent,
-                    fontWeight = FontWeight.SemiBold
-                )
-                ProtocolStepRow(
-                    badge = "1 · JACK",
-                    title = "Jack de entrada (19V – 20V DC)",
-                    detail = "Confirma 19.0V–20.0V estables en el pin positivo del jack. Si cae a 0V o pulsa al conectar, el cargador se protege por corto en entrada.",
-                    accent = EmeraldAccent
-                )
-                ProtocolStepRow(
-                    badge = "2 · MOSFET",
-                    title = "MOSFETs de entrada (PQ1 / PQ2) y compuerta (Gate)",
-                    detail = if (isApprentice) {
-                        "Mide la entrada y salida de los dos interruptores de entrada. Si entran 19V pero salen 0V, revisa si el Gate tiene ~24V–25V para abrir el paso."
-                    } else {
-                        "Verificar 19V en Drain/Source de PQ1/PQ2 y ACDRV ~24–25V (N-channel) o ~6–9V (P-channel) en Pin 4 Gate."
-                    },
-                    accent = EmeraldAccent
-                )
-                ProtocolStepRow(
-                    badge = "3 · PR",
-                    title = "Resistencia sensor de corriente (PR / R010)",
-                    detail = "Debes leer ~19V en ambos lados de la resistencia ancha R010/R020. Eso confirma que el riel principal B+ está alimentado.",
-                    accent = CyanAccent
-                )
-                ProtocolStepRow(
-                    badge = "4 · ALW",
-                    title = "Fuentes 3.3V y 5V Always (bobinas PL3 / PL5)",
-                    detail = "Busca 3.3V y 5.0V en las dos bobinas principales standby (o sus salidas LDO VREG3/VREG5 si el equipo genera 3/5V solo al encender).",
-                    accent = CyanAccent
-                )
-                ProtocolStepRow(
-                    badge = "5 · BIOS/BTN",
-                    title = "BIOS Pin 8 y Botón de Encendido (PWR_BTN)",
-                    detail = "Pin 8 del chip BIOS debe tener 3.3V (o 1.8V según modelo). El botón de encendido debe marcar 3.3V en reposo y bajar a 0V al presionarlo.",
-                    accent = AmberAccent
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhaseThreeSafeShortDetectionContent(isApprentice: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Alerta crítica roja obligatoria
-        Surface(
-            color = CoralError.copy(alpha = 0.14f),
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.5.dp, CoralError)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = Icons.Default.WarningAmber,
-                    contentDescription = "Alerta de seguridad crítica",
-                    tint = CoralError,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "🚨 PROHIBIDO INYECTAR 19V O 5V EN CPU O RAM",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CoralError
-                    )
-                    Text(
-                        text = "NUNCA apliques 19V ni 5V directo en rieles de CPU, GPU, PCH o RAM (trabajan entre 0.8V y 1.5V). Hacerlo destruye el procesador de forma irreversible.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp
-                    )
-                }
-            }
-        }
-
-        Surface(
-            color = SlateBg,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.48f))
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            phases.forEachIndexed { idx, (phaseId, title, subtitle) ->
+                val isSelected = selectedPhase == phaseId
+                val accent = accents[idx]
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectPhase(phaseId) }
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                        .testTag("basic_protocol_phase_${idx + 1}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Shield,
-                        contentDescription = null,
-                        tint = AmberAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isSelected) accent else SlateCardElevated,
+                        border = BorderStroke(if (isSelected) 2.dp else 1.2.dp, accent),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${idx + 1}",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = if (isSelected) SlateBg else accent
+                            )
+                        }
+                    }
                     Text(
-                        text = "FASE 3 — DETECCIÓN SEGURA DE CORTOS SIN FUENTE DE BANCO",
+                        text = title,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = AmberAccent
+                        color = if (isSelected) accent else TextPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 9.5.sp,
+                        color = if (isSelected) TextPrimary else TextSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
                     )
                 }
-
-                ProtocolStepRow(
-                    badge = "MÉTODO A",
-                    title = "Comparación en escala baja de Ohmios (200 Ω)",
-                    detail = if (isApprentice) {
-                        "Junta las puntas del multímetro para anotar su propia resistencia (ej. 0.3 Ω). Luego mide varios capacitores de la línea en corto: el capacitor más cercano al culpable marcará el valor en Ohmios MÁS BAJO (ej. 0.4 Ω frente a 0.9 Ω en los más lejanos)."
-                    } else {
-                        "Medir delta de resistencia en escala 200 Ω restando tara de puntas. Desoldar/levantar la bobina (PL) o resistencia shunt (PR) para saber de qué lado está el corto (lado regulador vs lado carga)."
-                    },
-                    accent = CyanAccent
-                )
-
-                ProtocolStepRow(
-                    badge = "MÉTODO B",
-                    title = "Módulo económico Step-Down regulado (Máx. 1.2V / 1.2A)",
-                    detail = "Si necesitas ubicar qué pieza calienta (con alcohol isopropílico o resina) y no tienes fuente de banco, usa un módulo Step-Down económico (tipo XL4015 con límite de corriente) AJUSTADO CON TU MULTÍMETRO ANTES DE CONECTAR a máximo 1.2V y 1.2A. A 1.2V proteges cualquier línea (incluso RAM/VCore) mientras el capacitor en corto se entibia suavemente.",
-                    accent = AmberAccent
-                )
             }
         }
     }
 }
 
+/**
+ * Tarjeta Visual "Qué ves en tu multímetro":
+ * Dos botones gráficos (✅ Lectura Normal vs ❌ Lectura con Falla) que actualizan la LCD
+ * del multímetro dibujado y muestran en exactamente 2 líneas qué hacer a continuación.
+ */
 @Composable
-private fun ProtocolStepRow(
-    badge: String,
-    title: String,
-    detail: String,
-    accent: Color
+private fun MultimeterResultVisualCard(
+    spec: PhaseResultActionSpec,
+    isFaultSelected: Boolean,
+    onSelectResult: (Boolean) -> Unit,
+    quickNextLabel: String?,
+    onQuickNext: () -> Unit
 ) {
+    val activeAccent by animateColorAsState(
+        targetValue = if (isFaultSelected) CoralError else EmeraldAccent,
+        animationSpec = tween(200),
+        label = "resultCardAccent"
+    )
+
     Surface(
-        color = SlateCardElevated,
-        shape = RoundedCornerShape(9.dp),
-        border = BorderStroke(1.dp, LabCodeBorder)
+        modifier = Modifier.fillMaxWidth(),
+        color = SlateBg,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.2.dp, activeAccent.copy(alpha = 0.55f))
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(9.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = accent.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(5.dp),
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = badge,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
                 Text(
-                    text = title,
+                    text = "📟 ¿Qué ves en tu multímetro?",
                     style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
+                Surface(
+                    color = activeAccent.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = if (isFaultSelected) "LCD: ${spec.faultLcd}" else "LCD: ${spec.normalLcd}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = activeAccent,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
             }
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp
-            )
+
+            // Two graphical toggle buttons: ✅ Lectura Normal vs ❌ Lectura con Falla
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val normalActive = !isFaultSelected
+                val faultActive = isFaultSelected
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectResult(false) }
+                        .testTag("protocol_result_normal_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (normalActive) EmeraldAccent.copy(alpha = 0.22f) else SlateCardElevated,
+                    border = BorderStroke(if (normalActive) 1.8.dp else 1.dp, if (normalActive) EmeraldAccent else SlateBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = if (normalActive) EmeraldAccent else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "✅ Lectura Normal",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (normalActive) EmeraldAccent else TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectResult(true) }
+                        .testTag("protocol_result_fault_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (faultActive) CoralError.copy(alpha = 0.22f) else SlateCardElevated,
+                    border = BorderStroke(if (faultActive) 1.8.dp else 1.dp, if (faultActive) CoralError else SlateBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (faultActive) CoralError else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "❌ Lectura con Falla",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (faultActive) CoralError else TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // 2-line concise visual action card ("Qué hacer a continuación")
+            Surface(
+                color = LabCodeBg,
+                shape = RoundedCornerShape(9.dp),
+                border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = if (isFaultSelected) "• ${spec.faultActionLine1}" else "• ${spec.normalActionLine1}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp
+                        )
+                        Text(
+                            text = if (isFaultSelected) "➔ ${spec.faultActionLine2}" else "➔ ${spec.normalActionLine2}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = activeAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (quickNextLabel != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onQuickNext)
+                                .testTag("protocol_quick_next_btn"),
+                            color = activeAccent.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, activeAccent)
+                        ) {
+                            Text(
+                                text = quickNextLabel,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = activeAccent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

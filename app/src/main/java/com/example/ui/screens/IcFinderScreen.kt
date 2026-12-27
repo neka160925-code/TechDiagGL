@@ -487,7 +487,7 @@ private fun IcAiLookupResultCard(
                     )
                 }
                 is IcAiLookupUiState.Error -> {
-                    Text(state.message, style = MaterialTheme.typography.bodySmall, color = CoralError)
+                    com.example.ui.components.ApiKeyErrorBanner(message = state.message)
                 }
             }
         }

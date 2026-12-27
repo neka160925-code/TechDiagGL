@@ -13,45 +13,16 @@ import com.example.model.ScannedDeviceInfo
 import com.example.model.TechEquipmentMode
 import com.example.model.TechSkillLevel
 import com.example.model.WorkshopCase
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.Tool
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "DiagnosticAiRepo"
-private const val GEMINI_REQUEST_TIMEOUT_MS = 8_000L
-private const val PRIMARY_TIMEOUT_MS = GEMINI_REQUEST_TIMEOUT_MS
-private const val FALLBACK_TIMEOUT_MS = GEMINI_REQUEST_TIMEOUT_MS
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
+private const val SHORT_REQUEST_TIMEOUT_MS = 12_000L
+private const val VISION_REQUEST_TIMEOUT_MS = 25_000L
+private const val DIAGNOSTIC_STREAM_TIMEOUT_MS = 45_000L
 
 data class DiagnosticStreamUpdate(
     val rawText: String,
@@ -62,7 +33,9 @@ data class DiagnosticStreamUpdate(
     val modelUsed: String
 )
 
-class DiagnosticAiRepository {
+class DiagnosticAiRepository(
+    private val userApiKeyProvider: () -> String
+) {
 
     companion object {
         val SECTION_TITLES = listOf(
@@ -122,6 +95,20 @@ REGLAS:
 3. Cuando ya tengas suficiente evidencia, señala la pieza o línea exacta dañada y cómo confirmar antes de reemplazarla.
         """.trimIndent()
 
+        private const val LABEL_VISION_SYSTEM_PROMPT =
+            "Eres un lector óptico experto en hardware de laptops, PCs y placas madre. " +
+                "Sabes leer etiquetas traseras con letra diminuta, bajo contraste y muchos códigos mezclados, " +
+                "y distinguir el modelo real del número de serie (S/N), FCC ID, IC ID, MAC o normas regulatorias."
+
+        private const val SCHEMATIC_VISION_SYSTEM_PROMPT =
+            "Eres un mentor experto en lectura de esquemáticos electrónicos de placas madre de laptops y PCs. " +
+                "Explicas diagramas PDF en español claro y práctico, leyendo nombres reales de pines, integrados (PU/U), " +
+                "MOSFETs (PQ), bobinas (PL), resistencias (PR), rieles (VIN, B+, EN, VOUT, PGOOD, GND) y guiando exactamente " +
+                "dónde apoyar las puntas del multímetro para verificar si el circuito funciona."
+
+        private const val ACADEMY_SYSTEM_PROMPT =
+            "Eres instructor sénior de electrónica de placas madre en español. Explica con precisión, mediciones numéricas de multímetro/fuente y concisión."
+
         private fun skillLevelDirective(skillLevel: TechSkillLevel): String = when (skillLevel) {
             TechSkillLevel.APPRENTICE ->
                 "NIVEL DEL TÉCNICO: MODO APRENDIZ 🟢. Explica cada paso con lenguaje cotidiano, analogías claras (ej. presión de agua para voltaje, cortocircuito como atajo directo a tierra), alertas básicas de seguridad (desconectar batería/cargador, no inyectar 19V en líneas bajas) y un glosario amplio sin asumir conocimientos previos."
@@ -143,252 +130,81 @@ EQUIPO DISPONIBLE EN MESA (REGLA ESTRICTA): 🧰 SOLO MULTÍMETRO ESTÁNDAR + CA
             TechEquipmentMode.FULL_WORKSHOP ->
                 "EQUIPO DISPONIBLE EN MESA: 🔬 TALLER COMPLETO (multímetro, fuente de laboratorio regulable con lectura de mA/A, estación de calor y herramientas completas)."
         }
-    }
 
-    private fun buildModel(
-        modelName: String,
-        thinkingLevel: ThinkingLevel,
-        systemText: String,
-        enableGoogleSearch: Boolean
-    ): GenerativeModel {
-        val systemInstruction = content { text(systemText) }
-        return Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    this.thinkingLevel = thinkingLevel
-                }
-            },
-            tools = if (enableGoogleSearch) listOf(Tool.googleSearch()) else null,
-            systemInstruction = systemInstruction
-        )
-    }
-
-    private val primarySearchModel by lazy {
-        buildModel(
-            modelName = "gemini-4-hydrogen",
-            thinkingLevel = ThinkingLevel.LOW,
-            systemText = DIAGNOSTIC_SYSTEM_PROMPT,
-            enableGoogleSearch = true
-        )
-    }
-
-    private val fallbackSearchModel by lazy {
-        buildModel(
-            modelName = "gemini-3.5-flash-lite",
-            thinkingLevel = ThinkingLevel.MINIMAL,
-            systemText = DIAGNOSTIC_SYSTEM_PROMPT,
-            enableGoogleSearch = true
-        )
-    }
-
-    private val primaryDirectModel by lazy {
-        buildModel(
-            modelName = "gemini-4-hydrogen",
-            thinkingLevel = ThinkingLevel.LOW,
-            systemText = DIAGNOSTIC_SYSTEM_PROMPT,
-            enableGoogleSearch = false
-        )
-    }
-
-    private val fallbackDirectModel by lazy {
-        buildModel(
-            modelName = "gemini-3.5-flash-lite",
-            thinkingLevel = ThinkingLevel.MINIMAL,
-            systemText = DIAGNOSTIC_SYSTEM_PROMPT,
-            enableGoogleSearch = false
-        )
-    }
-
-    private val primaryInterrogationModel by lazy {
-        buildModel(
-            modelName = "gemini-4-hydrogen",
-            thinkingLevel = ThinkingLevel.LOW,
-            systemText = INTERROGATION_SYSTEM_PROMPT,
-            enableGoogleSearch = true
-        )
-    }
-
-    private val fallbackInterrogationModel by lazy {
-        buildModel(
-            modelName = "gemini-3.5-flash-lite",
-            thinkingLevel = ThinkingLevel.MINIMAL,
-            systemText = INTERROGATION_SYSTEM_PROMPT,
-            enableGoogleSearch = false
-        )
-    }
-
-    private val labelSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "marca" to Schema.string(
-                    description = "Marca del fabricante (ej. HP, Lenovo, Dell, Asus, Acer, Apple, MSI). Cadena vacía si no aparece."
-                ),
-                "modelo" to Schema.string(
-                    description = "Modelo comercial combinado con el código/número de modelo exacto de la etiqueta (ej. IdeaPad 3 15ADA05 (81W1), Pavilion 15-eg0001la, MacBook Pro A1708). Cadena vacía si no se distingue."
-                ),
-                "placa_rev" to Schema.string(
-                    description = "Serigrafía de placa madre y revisión si aparece en la imagen (ej. LA-K051P Rev 1.0, NM-D471 Rev 1.0, DA0X8AMB6D0, 820-00165-A). Cadena vacía si no hay placa visible."
-                ),
-                "voltaje_cargador" to Schema.string(
-                    description = "Especificación eléctrica de entrada del cargador si aparece en la etiqueta (ej. 19.5V 3.33A, 20V 3.25A, 19V 4.74A). Cadena vacía si no aparece."
-                )
+        private fun labelSchemaJson(): JSONObject = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject()
+                    .put(
+                        "marca",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("description", "Marca del fabricante (ej. HP, Lenovo, Dell, Asus, Acer, Apple, MSI). Cadena vacía si no aparece.")
+                    )
+                    .put(
+                        "modelo",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("description", "Modelo comercial combinado con el código/número de modelo exacto de la etiqueta (ej. IdeaPad 3 15ADA05 (81W1)). Cadena vacía si no se distingue.")
+                    )
+                    .put(
+                        "placa_rev",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("description", "Serigrafía de placa madre y revisión si aparece en la imagen (ej. LA-K051P Rev 1.0). Cadena vacía si no hay placa visible.")
+                    )
+                    .put(
+                        "voltaje_cargador",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("description", "Especificación eléctrica de entrada del cargador si aparece en la etiqueta (ej. 19.5V 3.33A). Cadena vacía si no aparece.")
+                    )
             )
-        )
-    }
+            .put("required", JSONArray().put("marca").put("modelo").put("placa_rev").put("voltaje_cargador"))
 
-    private val fastLabelVisionModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = labelSchema
-                maxOutputTokens = 1024
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            },
-            systemInstruction = content {
-                text(
-                    "Eres un lector óptico experto en hardware de laptops, PCs y placas madre. " +
-                        "Sabes leer etiquetas traseras con letra diminuta, bajo contraste y muchos códigos mezclados, " +
-                        "y distinguir el modelo real del número de serie (S/N), FCC ID, IC ID, MAC o normas regulatorias."
-                )
-            }
-        )
-    }
-
-    private val practiceCaseSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "equipo" to Schema.string(description = "Equipo y síntoma inicial en máximo 25 palabras"),
-                "mediciones" to Schema.array(
-                    items = Schema.string(),
-                    description = "Exactamente 3 lecturas numéricas reales de multímetro o fuente"
-                ),
-                "pregunta" to Schema.string(description = "Pregunta técnica corta para el alumno sin revelar la respuesta"),
-                "solucionReferencia" to Schema.string(description = "Solución técnica breve en 1-2 frases para evaluación")
+        private fun practiceCaseSchemaJson(): JSONObject = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("equipo", JSONObject().put("type", "STRING").put("description", "Equipo y síntoma inicial en máximo 25 palabras"))
+                    .put(
+                        "mediciones",
+                        JSONObject()
+                            .put("type", "ARRAY")
+                            .put("items", JSONObject().put("type", "STRING"))
+                            .put("description", "Exactamente 3 lecturas numéricas reales de multímetro o fuente")
+                    )
+                    .put("pregunta", JSONObject().put("type", "STRING").put("description", "Pregunta técnica corta para el alumno sin revelar la respuesta"))
+                    .put("solucionReferencia", JSONObject().put("type", "STRING").put("description", "Solución técnica breve en 1-2 frases para evaluación"))
             )
-        )
-    }
+            .put("required", JSONArray().put("equipo").put("mediciones").put("pregunta").put("solucionReferencia"))
 
-    private val practiceEvalSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "veredicto" to Schema.enumeration(
-                    values = listOf("CORRECTO", "PARCIAL", "INCORRECTO"),
-                    description = "Resultado técnico de la evaluación"
-                ),
-                "resumen" to Schema.string(description = "Qué acertó o le faltó al alumno en 1-2 frases"),
-                "resolucion" to Schema.string(description = "Resolución técnica concisa paso a paso")
+        private fun practiceEvalSchemaJson(): JSONObject = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject()
+                    .put(
+                        "veredicto",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("enum", JSONArray().put("CORRECTO").put("PARCIAL").put("INCORRECTO"))
+                            .put("description", "Resultado técnico de la evaluación")
+                    )
+                    .put("resumen", JSONObject().put("type", "STRING").put("description", "Qué acertó o le faltó al alumno en 1-2 frases"))
+                    .put("resolucion", JSONObject().put("type", "STRING").put("description", "Resolución técnica concisa paso a paso"))
             )
-        )
-    }
-
-    private val fastPracticeCaseModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = practiceCaseSchema
-                maxOutputTokens = 2048
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            },
-            systemInstruction = content {
-                text("Instructor de reparación de laptops en español. Devuelve JSON ultra conciso (máximo 150 palabras totales) con mediciones reales de multímetro/fuente.")
-            }
-        )
-    }
-
-    private val fastPracticeEvalModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = practiceEvalSchema
-                maxOutputTokens = 2048
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            },
-            systemInstruction = content {
-                text("Evaluador técnico de electrónica en español. Responde en JSON ultra conciso (máximo 150 palabras totales).")
-            }
-        )
-    }
-
-    private val primaryAcademyModel by lazy {
-        buildModel(
-            modelName = "gemini-3.5-flash-lite",
-            thinkingLevel = ThinkingLevel.MINIMAL,
-            systemText = "Eres instructor sénior de electrónica de placas madre en español. Explica con precisión, mediciones numéricas de multímetro/fuente y concisión.",
-            enableGoogleSearch = false
-        )
-    }
-
-    private val fallbackAcademyModel by lazy {
-        primaryAcademyModel
+            .put("required", JSONArray().put("veredicto").put("resumen").put("resolucion"))
     }
 
     fun isTimeoutOrQuotaFailure(e: Exception): Boolean {
-        if (e is TimeoutCancellationException || e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        return isTransientAiFailure(e)
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        if (e is TimeoutCancellationException) return true
+        if (e is GeminiApiException) {
+            return e.isQuotaOrTransient && !e.requiresSettingsKey
         }
         return false
-    }
-
-    private fun isSearchToolRejection(e: Exception): Boolean {
-        val message = e.message.orEmpty().lowercase()
-        return ("search" in message || "grounding" in message || "tool" in message || "billing" in message) &&
-            !message.contains("app check")
-    }
-
-    private suspend fun <T> executeModelPipeline(
-        attempts: List<Triple<String, Long, suspend (GenerativeModel) -> T>>,
-        models: List<GenerativeModel>
-    ): Pair<String, T> {
-        var lastError: Exception? = null
-        for (i in models.indices) {
-            val (label, timeoutMs, block) = attempts[i]
-            val model = models[i]
-            val isLast = i == models.lastIndex
-            try {
-                val result = withTimeout(timeoutMs) { block(model) }
-                return label to result
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Modelo $label excedió ${timeoutMs}ms", e)
-                lastError = e
-                if (isLast) throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val canFallback = !isLast && (isTransientAiFailure(e) || isSearchToolRejection(e))
-                if (!canFallback) {
-                    throw e
-                }
-                Log.w(TAG, "Modelo $label falló con error recuperable; probando respaldo", e)
-                lastError = e
-            }
-        }
-        throw lastError ?: IllegalStateException("No hay modelos configurados.")
     }
 
     suspend fun generateDiagnosticStream(
@@ -399,88 +215,77 @@ EQUIPO DISPONIBLE EN MESA (REGLA ESTRICTA): 🧰 SOLO MULTÍMETRO ESTÁNDAR + CA
         equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP,
         onProgress: (DiagnosticStreamUpdate) -> Unit
     ): DiagnosticStreamUpdate {
-        val promptContent = buildDiagnosticPrompt(input, attachedBitmap, similarCases, skillLevel, equipmentMode)
+        val userContent = buildDiagnosticUserContent(input, attachedBitmap, similarCases, skillLevel, equipmentMode)
 
-        val candidates = if (input.useWebSearch) {
-            listOf(
-                Triple("gemini-4-hydrogen + Web", PRIMARY_TIMEOUT_MS, true),
-                Triple("gemini-3.5-flash-lite + Web", FALLBACK_TIMEOUT_MS, true),
-                Triple("gemini-3.5-flash-lite", FALLBACK_TIMEOUT_MS, false)
+        suspend fun runAttempt(withSearch: Boolean): DiagnosticStreamUpdate {
+            val label = if (withSearch) "$GEMINI_FREE_MODEL + Web" else GEMINI_FREE_MODEL
+            val body = GeminiRestClient.buildRequestBody(
+                contents = listOf(userContent),
+                systemInstructionText = DIAGNOSTIC_SYSTEM_PROMPT,
+                enableGoogleSearch = withSearch
             )
-        } else {
-            listOf(
-                Triple("gemini-4-hydrogen", PRIMARY_TIMEOUT_MS, false),
-                Triple("gemini-3.5-flash-lite", FALLBACK_TIMEOUT_MS, false)
-            )
-        }
 
-        val models = if (input.useWebSearch) {
-            listOf(primarySearchModel, fallbackSearchModel, fallbackDirectModel)
-        } else {
-            listOf(primaryDirectModel, fallbackDirectModel)
-        }
+            val textBuffer = StringBuilder()
+            val collectedSources = linkedMapOf<String, GroundingSource>()
+            var renderedSearchHtml: String? = null
 
-        val attempts = candidates.map { (label, timeoutMs, withSearch) ->
-            Triple<String, Long, suspend (GenerativeModel) -> DiagnosticStreamUpdate>(
-                label,
-                timeoutMs
-            ) { model ->
-                val textBuffer = StringBuilder()
-                val collectedSources = linkedMapOf<String, GroundingSource>()
-                var renderedSearchHtml: String? = null
-
-                model.generateContentStream(promptContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        textBuffer.append(delta)
+            withTimeout(DIAGNOSTIC_STREAM_TIMEOUT_MS) {
+                GeminiRestClient.streamGenerateContent(
+                    apiKeyRaw = userApiKeyProvider(),
+                    requestBody = body,
+                    model = GEMINI_FREE_MODEL
+                ) { chunk ->
+                    if (chunk.textDelta.isNotEmpty()) {
+                        textBuffer.append(chunk.textDelta)
                     }
-
-                    val grounding = chunk.candidates.firstOrNull()?.groundingMetadata
-                    if (grounding != null) {
-                        val html = grounding.searchEntryPoint?.renderedContent
-                        if (!html.isNullOrBlank()) {
-                            renderedSearchHtml = html
-                        }
-                        grounding.groundingChunks.forEach { gChunk ->
-                            val web = gChunk.web
-                            val uri = web?.uri
-                            val title = web?.title
-                            if (!uri.isNullOrBlank()) {
-                                collectedSources[uri] = GroundingSource(
-                                    title = title?.takeIf { it.isNotBlank() } ?: uri,
-                                    uri = uri
-                                )
-                            }
-                        }
+                    if (!chunk.searchSuggestionsHtml.isNullOrBlank()) {
+                        renderedSearchHtml = chunk.searchSuggestionsHtml
                     }
-
+                    chunk.groundingSources.forEach { src ->
+                        collectedSources[src.uri] = src
+                    }
                     if (textBuffer.isNotBlank()) {
                         val currentRaw = textBuffer.toString()
-                        val update = DiagnosticStreamUpdate(
-                            rawText = currentRaw,
-                            sections = parseSections(currentRaw),
-                            sources = collectedSources.values.toList(),
-                            searchSuggestionsHtml = renderedSearchHtml,
-                            usedWebSearch = withSearch,
-                            modelUsed = label
+                        onProgress(
+                            DiagnosticStreamUpdate(
+                                rawText = currentRaw,
+                                sections = parseSections(currentRaw),
+                                sources = collectedSources.values.toList(),
+                                searchSuggestionsHtml = renderedSearchHtml,
+                                usedWebSearch = withSearch,
+                                modelUsed = label
+                            )
                         )
-                        onProgress(update)
                     }
                 }
-
-                val finalRaw = textBuffer.toString()
-                DiagnosticStreamUpdate(
-                    rawText = finalRaw,
-                    sections = parseSections(finalRaw),
-                    sources = collectedSources.values.toList(),
-                    searchSuggestionsHtml = renderedSearchHtml,
-                    usedWebSearch = withSearch,
-                    modelUsed = label
-                )
             }
+
+            val finalRaw = textBuffer.toString()
+            return DiagnosticStreamUpdate(
+                rawText = finalRaw,
+                sections = parseSections(finalRaw),
+                sources = collectedSources.values.toList(),
+                searchSuggestionsHtml = renderedSearchHtml,
+                usedWebSearch = withSearch,
+                modelUsed = label
+            )
         }
 
-        val (_, finalUpdate) = executeModelPipeline(attempts, models)
+        val finalUpdate = if (input.useWebSearch) {
+            try {
+                runAttempt(withSearch = true)
+            } catch (e: GeminiApiException) {
+                if (e.isSearchToolRejection) {
+                    Log.w(TAG, "Búsqueda web rechazada en plan gratuito; reintentando directo con $GEMINI_FREE_MODEL")
+                    runAttempt(withSearch = false)
+                } else {
+                    throw e
+                }
+            }
+        } else {
+            runAttempt(withSearch = false)
+        }
+
         if (finalUpdate.rawText.isBlank()) {
             throw IllegalStateException("El modelo devolvió una respuesta vacía.")
         }
@@ -496,86 +301,90 @@ EQUIPO DISPONIBLE EN MESA (REGLA ESTRICTA): 🧰 SOLO MULTÍMETRO ESTÁNDAR + CA
         equipmentMode: TechEquipmentMode = TechEquipmentMode.FULL_WORKSHOP,
         onChunkText: (String) -> Unit
     ): String {
-        val chatHistory = buildList<Content> {
-            add(content("user") {
-                text(
-                    "${skillLevelDirective(skillLevel)}\n\n" +
-                        "${equipmentModeDirective(equipmentMode)}\n\n" +
-                        "Contexto del diagnóstico inicial en mesa:\n$diagnosisContext"
+        val contents = buildList {
+            add(
+                GeminiRestClient.buildContent(
+                    "user",
+                    GeminiRestClient.buildTextPart(
+                        "${skillLevelDirective(skillLevel)}\n\n" +
+                            "${equipmentModeDirective(equipmentMode)}\n\n" +
+                            "Contexto del diagnóstico inicial en mesa:\n$diagnosisContext"
+                    )
                 )
-            })
-            add(content("model") {
-                text("Entendido. Estoy listo para el Modo Interrogatorio Técnico. Indícame qué primera medición o síntoma verificaste.")
-            })
+            )
+            add(
+                GeminiRestClient.buildContent(
+                    "model",
+                    GeminiRestClient.buildTextPart(
+                        "Entendido. Estoy listo para el Modo Interrogatorio Técnico. Indícame qué primera medición o síntoma verificaste."
+                    )
+                )
+            )
             historyMessages.forEach { msg ->
-                add(content(if (msg.isUser) "user" else "model") {
-                    text(msg.text)
-                })
+                add(
+                    GeminiRestClient.buildContent(
+                        if (msg.isUser) "user" else "model",
+                        GeminiRestClient.buildTextPart(msg.text)
+                    )
+                )
             }
-        }
-
-        val primaryChatModel = if (useWebSearch) {
-            primaryInterrogationModel
-        } else {
-            buildModel(
-                modelName = "gemini-4-hydrogen",
-                thinkingLevel = ThinkingLevel.LOW,
-                systemText = INTERROGATION_SYSTEM_PROMPT,
-                enableGoogleSearch = false
+            add(
+                GeminiRestClient.buildContent(
+                    "user",
+                    GeminiRestClient.buildTextPart(userQuestionOrMeasurement)
+                )
             )
         }
-        val models = listOf(primaryChatModel, fallbackInterrogationModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>(
-                "gemini-4-hydrogen",
-                PRIMARY_TIMEOUT_MS
-            ) { model ->
-                streamChat(model, chatHistory, userQuestionOrMeasurement, onChunkText)
-            },
-            Triple<String, Long, suspend (GenerativeModel) -> String>(
-                "gemini-3.5-flash-lite",
-                FALLBACK_TIMEOUT_MS
-            ) { model ->
-                streamChat(model, chatHistory, userQuestionOrMeasurement, onChunkText)
-            }
-        )
 
-        val (_, reply) = executeModelPipeline(attempts, models)
+        suspend fun runTurn(withSearch: Boolean): String {
+            val body = GeminiRestClient.buildRequestBody(
+                contents = contents,
+                systemInstructionText = INTERROGATION_SYSTEM_PROMPT,
+                enableGoogleSearch = withSearch
+            )
+            val buffer = StringBuilder()
+            withTimeout(DIAGNOSTIC_STREAM_TIMEOUT_MS) {
+                GeminiRestClient.streamGenerateContent(
+                    apiKeyRaw = userApiKeyProvider(),
+                    requestBody = body,
+                    model = GEMINI_FREE_MODEL
+                ) { chunk ->
+                    if (chunk.textDelta.isNotEmpty()) {
+                        buffer.append(chunk.textDelta)
+                        onChunkText(buffer.toString())
+                    }
+                }
+            }
+            return buffer.toString()
+        }
+
+        val reply = if (useWebSearch) {
+            try {
+                runTurn(withSearch = true)
+            } catch (e: GeminiApiException) {
+                if (e.isSearchToolRejection) {
+                    runTurn(withSearch = false)
+                } else {
+                    throw e
+                }
+            }
+        } else {
+            runTurn(withSearch = false)
+        }
+
         if (reply.isBlank()) {
             throw IllegalStateException("No se recibió respuesta del interrogatorio técnico.")
         }
         return reply
     }
 
-    private suspend fun streamChat(
-        model: GenerativeModel,
-        history: List<Content>,
-        message: String,
-        onChunkText: (String) -> Unit
-    ): String {
-        val chat = model.startChat(history = history)
-        val buffer = StringBuilder()
-        chat.sendMessageStream(message).collect { chunk ->
-            val delta = chunk.text
-            if (!delta.isNullOrEmpty()) {
-                buffer.append(delta)
-                onChunkText(buffer.toString())
-            }
-        }
-        return buffer.toString()
-    }
-
-    private fun buildDiagnosticPrompt(
+    private fun buildDiagnosticUserContent(
         input: DiagnosticInput,
         bitmap: Bitmap?,
         similarCases: List<WorkshopCase>,
         skillLevel: TechSkillLevel,
         equipmentMode: TechEquipmentMode
-    ): Content = content {
-        if (bitmap != null) {
-            image(bitmap)
-        }
-
+    ): JSONObject {
         val sb = StringBuilder()
         sb.appendLine(skillLevelDirective(skillLevel))
         sb.appendLine()
@@ -610,34 +419,56 @@ EQUIPO DISPONIBLE EN MESA (REGLA ESTRICTA): 🧰 SOLO MULTÍMETRO ESTÁNDAR + CA
             sb.appendLine("Ten en cuenta esta experiencia real del taller si coincide con el modelo o síntoma actual.")
         }
 
-        text(sb.toString())
+        return if (bitmap != null) {
+            GeminiRestClient.buildContent(
+                "user",
+                GeminiRestClient.buildImagePart(bitmap),
+                GeminiRestClient.buildTextPart(sb.toString())
+            )
+        } else {
+            GeminiRestClient.buildContent(
+                "user",
+                GeminiRestClient.buildTextPart(sb.toString())
+            )
+        }
     }
 
     suspend fun extractDeviceInfoFromLabel(bitmap: Bitmap): ScannedDeviceInfo {
-        val prompt = content {
-            image(bitmap)
-            text(
-                """
+        val promptText = """
 Analiza cuidadosamente esta fotografía de una etiqueta trasera de laptop/PC o serigrafía de placa madre (aunque haya letras pequeñas, poco contraste o muchos códigos juntos).
 Extrae y devuelve ÚNICAMENTE el JSON estructurado con estos 4 campos:
 - "marca": Fabricante (ej. HP, Lenovo, Dell, Asus, Acer, Apple, MSI, Toshiba, Huawei, Samsung).
 - "modelo": Combina el modelo comercial con el código/número de modelo exacto de la etiqueta (ej. "IdeaPad 3 15ADA05 (81W1)", "Pavilion 15-cw1004la (TPN-Q207)", "Inspiron 15 3511 (P112F)", "MacBook Air A2337"). NO pongas números de serie (S/N), MAC ni códigos FCC/IC.
 - "placa_rev": Si ves serigrafía de placa madre, extrae el código exacto y su revisión (ej. "LA-K051P Rev 1.0", "NM-D471 Rev 1.0", "DA0X8AMB6D0", "820-00165-A"). Si es tapa externa sin código de placa, déjalo vacío "".
 - "voltaje_cargador": Si lees la entrada eléctrica de cargador (ej. "Input: 19.5V 3.33A", "20V ⎓ 3.25A", "19V === 3.42A"), devuélvelo limpio como "19.5V 3.33A". Si no aparece, déjalo vacío "".
-                """.trimIndent()
+        """.trimIndent()
+
+        val body = GeminiRestClient.buildRequestBody(
+            contents = listOf(
+                GeminiRestClient.buildContent(
+                    "user",
+                    GeminiRestClient.buildImagePart(bitmap),
+                    GeminiRestClient.buildTextPart(promptText)
+                )
+            ),
+            systemInstructionText = LABEL_VISION_SYSTEM_PROMPT,
+            responseMimeType = "application/json",
+            responseSchema = labelSchemaJson(),
+            maxOutputTokens = 1024
+        )
+
+        val rawJson = withTimeout(VISION_REQUEST_TIMEOUT_MS) {
+            GeminiRestClient.generateContent(
+                apiKeyRaw = userApiKeyProvider(),
+                requestBody = body,
+                model = GEMINI_FREE_MODEL
             )
         }
-        val jsonStr = withTimeout(15_000L) {
-            val buf = StringBuilder()
-            fastLabelVisionModel.generateContentStream(prompt).collect { chunk ->
-                buf.append(chunk.text.orEmpty())
-            }
-            buf.toString()
-        }
-        if (jsonStr.isBlank()) {
+        val cleanJson = GeminiRestClient.stripMarkdownJsonFences(rawJson)
+        if (cleanJson.isBlank()) {
             throw IllegalStateException("Gemini Vision devolvió una respuesta vacía.")
         }
-        val json = JSONObject(jsonStr)
+        val json = JSONObject(cleanJson)
         return ScannedDeviceInfo(
             brand = json.optString("marca").trim(),
             model = json.optString("modelo").trim(),
@@ -645,6 +476,75 @@ Extrae y devuelve ÚNICAMENTE el JSON estructurado con estos 4 campos:
             chargerVoltage = json.optString("voltaje_cargador").trim(),
             source = com.example.model.LabelScanSource.GEMINI_VISION
         )
+    }
+
+    suspend fun explainSchematicPageStream(
+        bitmap: Bitmap,
+        pageNumber: Int,
+        totalPages: Int,
+        documentName: String,
+        isCroppedRegion: Boolean,
+        skillLevel: TechSkillLevel,
+        equipmentMode: TechEquipmentMode,
+        onChunkText: (String) -> Unit
+    ): String {
+        val scopeLabel = if (isCroppedRegion) {
+            "recorte con zoom de la página $pageNumber de $totalPages"
+        } else {
+            "página completa $pageNumber de $totalPages"
+        }
+        val promptText = """
+${skillLevelDirective(skillLevel)}
+${equipmentModeDirective(equipmentMode)}
+
+Analiza esta imagen de un esquemático PDF de placa madre ($scopeLabel · archivo: "$documentName").
+Responde en español claro, directo y estructurado usando EXACTAMENTE estos 3 bloques:
+
+1. 🧩 ¿Qué etapa electrónica es este circuito?
+- Identifica la función del bloque visible (ej. Entrada 19V/Charger, Fuente Buck 3.3V/5V Always, VCore CPU, RAM VDDQ, BIOS SPI, Backlight eDP, USB-C PD, Audio, etc.) y cita los integrados o serigrafías principales que alcanzas a leer (PU, PQ, PL, PR, U).
+
+2. ⚡ Puntos clave de voltaje y control (VIN, EN, VOUT, GND)
+- Lista los pines, redes o componentes exactos visibles para:
+  • VIN / Alimentación de entrada
+  • EN / Señal de habilitación o control (ACOK, EN, PGOOD, PG, Gate)
+  • VOUT / Salida regulada (bobina PL o pin de salida)
+  • GND / Referencia a tierra
+  (Si algún texto es demasiado pequeño para leerse con certeza, dilo honestamente y sugiere hacer más zoom sobre esa zona).
+
+3. 📏 Dónde apoyar las puntas del multímetro para comprobar si funciona
+- Indica paso a paso la escala exacta del multímetro (20V⎓ DC, Modo Diodo ->|-, Continuidad 🔊 o 200 Ω), dónde poner la Punta Negra ⚫ (COM/GND) y la Punta Roja 🔴 (VΩ) sobre los componentes del diagrama, y qué lectura confirma circuito SANO vs FALLA/CORTO.
+        """.trimIndent()
+
+        val body = GeminiRestClient.buildRequestBody(
+            contents = listOf(
+                GeminiRestClient.buildContent(
+                    "user",
+                    GeminiRestClient.buildImagePart(bitmap),
+                    GeminiRestClient.buildTextPart(promptText)
+                )
+            ),
+            systemInstructionText = SCHEMATIC_VISION_SYSTEM_PROMPT,
+            maxOutputTokens = 2048
+        )
+
+        val result = withTimeout(VISION_REQUEST_TIMEOUT_MS) {
+            val buf = StringBuilder()
+            GeminiRestClient.streamGenerateContent(
+                apiKeyRaw = userApiKeyProvider(),
+                requestBody = body,
+                model = GEMINI_FREE_MODEL
+            ) { chunk ->
+                if (chunk.textDelta.isNotEmpty()) {
+                    buf.append(chunk.textDelta)
+                    onChunkText(buf.toString())
+                }
+            }
+            buf.toString()
+        }
+        if (result.isBlank()) {
+            throw IllegalStateException("Gemini Vision no devolvió una explicación para esta página del esquemático.")
+        }
+        return result
     }
 
     suspend fun generateAcademyPracticeCase(
@@ -672,16 +572,25 @@ Reglas estrictas:
 - NO reveles la solución dentro de "equipo", "mediciones" ni "pregunta".
         """.trimIndent()
 
-        val jsonStr = withTimeout(GEMINI_REQUEST_TIMEOUT_MS) {
-            val buf = StringBuilder()
-            fastPracticeCaseModel.generateContentStream(prompt).collect { chunk ->
-                buf.append(chunk.text.orEmpty())
-            }
-            buf.toString()
-        }
-        if (jsonStr.isBlank()) throw IllegalStateException("No se pudo generar el caso de práctica.")
+        val body = GeminiRestClient.buildRequestBody(
+            contents = listOf(GeminiRestClient.buildContent("user", GeminiRestClient.buildTextPart(prompt))),
+            systemInstructionText = "Instructor de reparación de laptops en español. Devuelve JSON ultra conciso (máximo 150 palabras totales) con mediciones reales de multímetro/fuente.",
+            responseMimeType = "application/json",
+            responseSchema = practiceCaseSchemaJson(),
+            maxOutputTokens = 1024
+        )
 
-        val json = JSONObject(jsonStr)
+        val rawJson = withTimeout(SHORT_REQUEST_TIMEOUT_MS) {
+            GeminiRestClient.generateContent(
+                apiKeyRaw = userApiKeyProvider(),
+                requestBody = body,
+                model = GEMINI_FREE_MODEL
+            )
+        }
+        val cleanJson = GeminiRestClient.stripMarkdownJsonFences(rawJson)
+        if (cleanJson.isBlank()) throw IllegalStateException("No se pudo generar el caso de práctica.")
+
+        val json = JSONObject(cleanJson)
         val equipment = json.optString("equipo").trim()
         val measArray = json.optJSONArray("mediciones")
         val measurements = buildList {
@@ -730,16 +639,25 @@ Respuesta del alumno: $studentAnswer
 Responde SOLO el JSON del esquema en MÁXIMO 150 palabras totales.
         """.trimIndent()
 
-        val jsonStr = withTimeout(GEMINI_REQUEST_TIMEOUT_MS) {
-            val buf = StringBuilder()
-            fastPracticeEvalModel.generateContentStream(prompt).collect { chunk ->
-                buf.append(chunk.text.orEmpty())
-            }
-            buf.toString()
-        }
-        if (jsonStr.isBlank()) throw IllegalStateException("No se pudo evaluar la respuesta.")
+        val body = GeminiRestClient.buildRequestBody(
+            contents = listOf(GeminiRestClient.buildContent("user", GeminiRestClient.buildTextPart(prompt))),
+            systemInstructionText = "Evaluador técnico de electrónica en español. Responde en JSON ultra conciso (máximo 150 palabras totales).",
+            responseMimeType = "application/json",
+            responseSchema = practiceEvalSchemaJson(),
+            maxOutputTokens = 1024
+        )
 
-        val json = JSONObject(jsonStr)
+        val rawJson = withTimeout(SHORT_REQUEST_TIMEOUT_MS) {
+            GeminiRestClient.generateContent(
+                apiKeyRaw = userApiKeyProvider(),
+                requestBody = body,
+                model = GEMINI_FREE_MODEL
+            )
+        }
+        val cleanJson = GeminiRestClient.stripMarkdownJsonFences(rawJson)
+        if (cleanJson.isBlank()) throw IllegalStateException("No se pudo evaluar la respuesta.")
+
+        val json = JSONObject(cleanJson)
         val verdict = json.optString("veredicto").trim().ifBlank { "PARCIAL" }
         val summary = json.optString("resumen").trim()
         val resolution = json.optString("resolucion").trim().ifBlank { practiceCase.referenceSolution }
@@ -772,19 +690,13 @@ Usa estos 4 puntos breves:
 4. 🧪 Mini reto con 2 mediciones (sin revelar respuesta).
         """.trimIndent()
 
-        val result = withTimeout(GEMINI_REQUEST_TIMEOUT_MS) {
-            val buf = StringBuilder()
-            primaryAcademyModel.generateContentStream(prompt).collect { chunk ->
-                val d = chunk.text
-                if (!d.isNullOrEmpty()) {
-                    buf.append(d)
-                    onChunkText(buf.toString())
-                }
-            }
-            buf.toString()
-        }
-        if (result.isBlank()) throw IllegalStateException("No se pudo generar la clase personalizada.")
-        return result
+        return streamSimplePrompt(
+            prompt = prompt,
+            systemPrompt = ACADEMY_SYSTEM_PROMPT,
+            timeoutMs = 20_000L,
+            emptyError = "No se pudo generar la clase personalizada.",
+            onChunkText = onChunkText
+        )
     }
 
     suspend fun analyzeBenchPowerConsumptionStream(
@@ -810,23 +722,13 @@ Responde en español con este formato concreto:
 3. ⚠️ Precauciones antes de inyectar corriente o cambiar componentes.
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", GEMINI_REQUEST_TIMEOUT_MS) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
-            }
+        return streamSimplePrompt(
+            prompt = prompt,
+            systemPrompt = ACADEMY_SYSTEM_PROMPT,
+            timeoutMs = 20_000L,
+            emptyError = "No se pudo analizar el consumo con IA.",
+            onChunkText = onChunkText
         )
-        val (_, result) = executeModelPipeline(attempts, models)
-        if (result.isBlank()) throw IllegalStateException("No se pudo analizar el consumo con IA.")
-        return result
     }
 
     suspend fun lookupIcComponentWithAiStream(
@@ -846,22 +748,41 @@ Entrega en español una ficha técnica práctica y honesta (si la matrícula es 
 3. 🔁 Reemplazos compatibles comunes en placas de deshuese y advertencias de compatibilidad (ej. voltaje Gate, canal P vs N, 1.8V vs 3.3V).
         """.trimIndent()
 
-        val models = listOf(primaryAcademyModel)
-        val attempts = listOf(
-            Triple<String, Long, suspend (GenerativeModel) -> String>("gemini-3.5-flash-lite", GEMINI_REQUEST_TIMEOUT_MS) { m ->
-                val buf = StringBuilder()
-                m.generateContentStream(prompt).collect { chunk ->
-                    val d = chunk.text
-                    if (!d.isNullOrEmpty()) {
-                        buf.append(d)
-                        onChunkText(buf.toString())
-                    }
-                }
-                buf.toString()
-            }
+        return streamSimplePrompt(
+            prompt = prompt,
+            systemPrompt = ACADEMY_SYSTEM_PROMPT,
+            timeoutMs = 20_000L,
+            emptyError = "No se pudo consultar la matrícula con IA.",
+            onChunkText = onChunkText
         )
-        val (_, result) = executeModelPipeline(attempts, models)
-        if (result.isBlank()) throw IllegalStateException("No se pudo consultar la matrícula con IA.")
+    }
+
+    private suspend fun streamSimplePrompt(
+        prompt: String,
+        systemPrompt: String,
+        timeoutMs: Long,
+        emptyError: String,
+        onChunkText: (String) -> Unit
+    ): String {
+        val body = GeminiRestClient.buildRequestBody(
+            contents = listOf(GeminiRestClient.buildContent("user", GeminiRestClient.buildTextPart(prompt))),
+            systemInstructionText = systemPrompt
+        )
+        val result = withTimeout(timeoutMs) {
+            val buf = StringBuilder()
+            GeminiRestClient.streamGenerateContent(
+                apiKeyRaw = userApiKeyProvider(),
+                requestBody = body,
+                model = GEMINI_FREE_MODEL
+            ) { chunk ->
+                if (chunk.textDelta.isNotEmpty()) {
+                    buf.append(chunk.textDelta)
+                    onChunkText(buf.toString())
+                }
+            }
+            buf.toString()
+        }
+        if (result.isBlank()) throw IllegalStateException(emptyError)
         return result
     }
 

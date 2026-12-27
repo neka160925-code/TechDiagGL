@@ -160,6 +160,7 @@ fun DiagnosticLabScreen(
     onEquipmentModeChange: (TechEquipmentMode) -> Unit,
     onOpenPowerAnalyzer: () -> Unit,
     onOpenIcFinder: () -> Unit,
+    onOpenSchematicViewer: () -> Unit,
     onBrandChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
     onMotherboardChange: (String) -> Unit,
@@ -271,6 +272,22 @@ fun DiagnosticLabScreen(
                     onDismissScannedLabel = onDismissScannedLabel,
                     onOpenPowerAnalyzer = onOpenPowerAnalyzer,
                     onOpenIcFinder = onOpenIcFinder,
+                    onOpenSchematicViewer = onOpenSchematicViewer,
+                    onSearchSchematicPdf = {
+                        val boardQuery = input.motherboardRev.trim()
+                            .ifBlank { "${input.brand.trim()} ${input.model.trim()}".trim() }
+                        if (boardQuery.isBlank()) {
+                            onShowToast("Ingresa o escanea primero el código de placa madre (ej. LA-K051P).")
+                        } else {
+                            val searchUrl = "https://www.google.com/search?q=" +
+                                Uri.encode("$boardQuery schematic boardview pdf")
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)))
+                            }.onFailure {
+                                onShowToast("No se pudo abrir el navegador para buscar el esquema PDF.")
+                            }
+                        }
+                    },
                     onBrandChange = onBrandChange,
                     onModelChange = onModelChange,
                     onMotherboardChange = onMotherboardChange,
@@ -677,6 +694,8 @@ private fun DiagnosticInputCard(
     onDismissScannedLabel: () -> Unit,
     onOpenPowerAnalyzer: () -> Unit,
     onOpenIcFinder: () -> Unit,
+    onOpenSchematicViewer: () -> Unit,
+    onSearchSchematicPdf: () -> Unit,
     onBrandChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
     onMotherboardChange: (String) -> Unit,
@@ -883,7 +902,11 @@ private fun DiagnosticInputCard(
 
             val isBasicToolsMode = equipmentMode == TechEquipmentMode.MULTIMETER_AND_CHARGER
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedTextField(
                     value = input.motherboardRev,
                     onValueChange = onMotherboardChange,
@@ -891,19 +914,41 @@ private fun DiagnosticInputCard(
                     placeholder = { Text("NM-D471 Rev 1.0") },
                     singleLine = true,
                     colors = fieldColors,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("motherboard_rev_input")
                 )
-                if (!isBasicToolsMode) {
-                    OutlinedTextField(
-                        value = input.labPowerDrawMa,
-                        onValueChange = onPowerDrawChange,
-                        label = { Text("Consumo (mA/A)") },
-                        placeholder = { Text("18 mA -> 320 mA") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
+                OutlinedButton(
+                    onClick = onSearchSchematicPdf,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.75f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = LabCodeBg,
+                        contentColor = AmberAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("search_schematic_pdf_button")
+                ) {
+                    Text(
+                        text = "🔎 Buscar\nEsquema PDF",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            if (!isBasicToolsMode) {
+                OutlinedTextField(
+                    value = input.labPowerDrawMa,
+                    onValueChange = onPowerDrawChange,
+                    label = { Text("Consumo en Fuente Lab (mA / A)") },
+                    placeholder = { Text("18 mA -> 320 mA") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             // Quick shortcuts adapted to selected equipment mode
@@ -931,6 +976,15 @@ private fun DiagnosticInputCard(
                         modifier = Modifier.testTag("shortcut_power_analyzer_chip")
                     )
                 }
+                AssistChip(
+                    onClick = onOpenSchematicViewer,
+                    label = { Text("📐 Visor Esquemas PDF", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = LabCodeBg,
+                        labelColor = EmeraldAccent
+                    ),
+                    modifier = Modifier.testTag("shortcut_schematic_viewer_chip")
+                )
                 AssistChip(
                     onClick = onOpenIcFinder,
                     label = { Text("🔍 Buscador de ICs y Reemplazos", style = MaterialTheme.typography.labelSmall) },
@@ -1209,24 +1263,29 @@ private fun ErrorDiagnosticCard(message: String) {
         border = BorderStroke(1.dp, CoralError.copy(alpha = 0.7f)),
         colors = CardDefaults.cardColors(containerColor = CoralError.copy(alpha = 0.12f))
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(Icons.Default.Warning, contentDescription = "Error", tint = CoralError)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "No se pudo completar el diagnóstico",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = CoralError
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextPrimary
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(Icons.Default.Warning, contentDescription = "Error", tint = CoralError)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "No se pudo completar el diagnóstico",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = CoralError
+                    )
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                }
             }
+            com.example.ui.components.ApiKeyActionIfNeeded(errorMessage = message)
         }
     }
 }
@@ -1663,11 +1722,7 @@ private fun InterrogationChatCard(
             }
 
             if (!errorMessage.isNullOrBlank()) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CoralError
-                )
+                com.example.ui.components.ApiKeyErrorBanner(message = errorMessage)
             }
 
             Row(

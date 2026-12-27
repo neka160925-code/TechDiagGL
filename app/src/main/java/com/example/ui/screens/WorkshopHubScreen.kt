@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -42,6 +44,7 @@ import com.example.ui.theme.SlateCard
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.IcAiLookupUiState
 import com.example.viewmodel.PowerSupplyAiUiState
+import com.example.viewmodel.SchematicAiUiState
 
 @Composable
 fun WorkshopHubScreen(
@@ -51,12 +54,14 @@ fun WorkshopHubScreen(
     onSkillLevelChange: (TechSkillLevel) -> Unit,
     equipmentMode: TechEquipmentMode,
     onEquipmentModeChange: (TechEquipmentMode) -> Unit,
+    suggestedBoardCode: String,
     checklistProgress: Map<String, Boolean>,
     historyReports: List<DiagnosticReport>,
     workshopCases: List<WorkshopCase>,
     techNotes: List<TechNote>,
     powerSupplyAiState: PowerSupplyAiUiState,
     icAiLookupState: IcAiLookupUiState,
+    schematicAiState: SchematicAiUiState,
     onToggleChecklistStep: (String, Boolean) -> Unit,
     onResetChecklist: (List<String>) -> Unit,
     onOpenReport: (DiagnosticReport) -> Unit,
@@ -70,6 +75,8 @@ fun WorkshopHubScreen(
     onClearPowerAi: () -> Unit,
     onLookupIcWithAi: (String) -> Unit,
     onClearIcAiLookup: () -> Unit,
+    onAnalyzeSchematicBitmap: (Bitmap, Int, Int, String, Boolean) -> Unit,
+    onClearSchematicAi: () -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -85,6 +92,19 @@ fun WorkshopHubScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            FilterChip(
+                selected = subMode == 7,
+                onClick = { onSubModeChange(7) },
+                label = { Text("📐 Esquemas PDF") },
+                leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("workshop_schematic_pdf_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = CyanAccent,
+                    selectedLabelColor = SlateBg,
+                    containerColor = SlateCard,
+                    labelColor = TextSecondary
+                )
+            )
             FilterChip(
                 selected = subMode == 6,
                 onClick = { onSubModeChange(6) },
@@ -208,6 +228,15 @@ fun WorkshopHubScreen(
                     onShowToast = onShowToast
                 )
                 6 -> ClientExplainerScreen(
+                    onShowToast = onShowToast
+                )
+                7 -> SchematicPdfViewerScreen(
+                    suggestedBoardCode = suggestedBoardCode,
+                    skillLevel = skillLevel,
+                    equipmentMode = equipmentMode,
+                    aiState = schematicAiState,
+                    onAnalyzeBitmap = onAnalyzeSchematicBitmap,
+                    onClearAiAnalysis = onClearSchematicAi,
                     onShowToast = onShowToast
                 )
                 else -> HistoryAndWorkshopScreen(

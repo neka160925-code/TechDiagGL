@@ -38,6 +38,7 @@ class WorkshopDataStore(private val context: Context) {
         val SKILL_LEVEL_KEY = stringPreferencesKey("tech_skill_level")
         val EQUIPMENT_MODE_KEY = stringPreferencesKey("tech_equipment_mode")
         val ACADEMY_PRACTICE_CACHE_JSON = stringPreferencesKey("academy_practice_cache_json")
+        val USER_GEMINI_API_KEY = stringPreferencesKey("user_gemini_api_key")
     }
 
     val historyFlow: Flow<List<DiagnosticReport>> = context.techDiagDataStore.data.map { prefs ->
@@ -73,6 +74,10 @@ class WorkshopDataStore(private val context: Context) {
         TechEquipmentMode.fromKey(prefs[Keys.EQUIPMENT_MODE_KEY])
     }
 
+    val userGeminiApiKeyFlow: Flow<String> = context.techDiagDataStore.data.map { prefs ->
+        sanitizeApiKey(prefs[Keys.USER_GEMINI_API_KEY])
+    }
+
     suspend fun setSkillLevel(level: TechSkillLevel) {
         context.techDiagDataStore.edit { prefs ->
             prefs[Keys.SKILL_LEVEL_KEY] = level.storageKey
@@ -82,6 +87,37 @@ class WorkshopDataStore(private val context: Context) {
     suspend fun setEquipmentMode(mode: TechEquipmentMode) {
         context.techDiagDataStore.edit { prefs ->
             prefs[Keys.EQUIPMENT_MODE_KEY] = mode.storageKey
+        }
+    }
+
+    suspend fun setUserGeminiApiKey(rawKey: String) {
+        val cleaned = sanitizeApiKey(rawKey)
+        context.techDiagDataStore.edit { prefs ->
+            if (cleaned.isEmpty()) {
+                prefs.remove(Keys.USER_GEMINI_API_KEY)
+            } else {
+                prefs[Keys.USER_GEMINI_API_KEY] = cleaned
+            }
+        }
+    }
+
+    companion object {
+        fun sanitizeApiKey(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            val cleaned = raw.trim()
+                .replace(Regex("[\\s\\u200B-\\u200D\\uFEFF]+"), "")
+                .trim('"', '\'')
+            if (cleaned.isBlank()) return ""
+            val upper = cleaned.uppercase()
+            if (upper == "GEMINI_API_KEY_DEFAULT_VALUE" ||
+                upper == "YOUR_API_KEY" ||
+                upper == "YOUR_GEMINI_API_KEY" ||
+                upper == "REPLACE_ME" ||
+                upper == "NULL"
+            ) {
+                return ""
+            }
+            return cleaned
         }
     }
 
